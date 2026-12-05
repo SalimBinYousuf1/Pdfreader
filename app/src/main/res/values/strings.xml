@@ -1,0 +1,368 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SaWLim</string>
+
+    <!-- Splash & Onboarding -->
+    <string name="splash_title">PDF Reader</string>
+    <string name="splash_subtitle">Read  •  Manage  •  More</string>
+    <string name="action_skip">Skip</string>
+    <string name="action_next">Next</string>
+    <string name="action_get_started">Get Started</string>
+    <string name="action_allow_access">Allow Access</string>
+    <string name="action_not_now">Not Now</string>
+    <string name="action_lets_go">Let\'s Go</string>
+
+    <string name="onboarding_1_title">Read\nAny PDF</string>
+    <string name="onboarding_1_body">Open and read your PDFs with smooth performance.</string>
+
+    <string name="onboarding_2_title">Organize\nYour PDFs</string>
+    <string name="onboarding_2_body">Manage, bookmark and access your files easily.</string>
+
+    <string name="permission_title">Allow File\nAccess</string>
+    <string name="permission_body">Let us access your files to read and manage PDFs easily.</string>
+    <string name="permission_card_title">Access to Files</string>
+    <string name="permission_card_subtitle">Read PDFs from your device</string>
+
+    <string name="all_set_title">All Set!</string>
+    <string name="all_set_body">Start reading, managing and exploring your PDFs.</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_bookmarks">Bookmarks</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home -->
+    <string name="home_greeting">Hello, %1$s</string>
+    <string name="home_subtitle">Your PDF journey starts here</string>
+    <string name="home_promo_title">Read. Manage. More.</string>
+    <string name="home_promo_subtitle">A powerful PDF reader\nin your pocket.</string>
+    <string name="home_recent_files">Recent Files</string>
+    <string name="action_see_all">See all</string>
+    <string name="empty_home_title">No PDFs yet</string>
+    <string name="empty_home_body">Open a PDF from your device to get started.</string>
+    <string name="action_open_file">Open File</string>
+
+    <!-- Files -->
+    <string name="files_title">All Documents</string>
+    <string name="files_subtitle">Your PDF collection</string>
+    <string name="files_search_placeholder">Search files…</string>
+    <string name="filter_all">All</string>
+    <string name="filter_recent">Recent</string>
+    <string name="filter_favorites">Favorites</string>
+    <string name="filter_large_files">Large Files</string>
+    <string name="empty_files_title">No PDFs yet</string>
+    <string name="empty_files_body">Tap + to import a PDF from your device.</string>
+    <string name="empty_search_title">No results</string>
+    <string name="empty_search_body">Nothing matches \"%1$s\".</string>
+    <string name="empty_favorites_title">No favorites yet</string>
+    <string name="empty_favorites_body">Tap the star on a file to add it here.</string>
+    <string name="empty_large_title">No large files</string>
+    <string name="empty_large_body">Files over 5 MB appear here.</string>
+    <string name="empty_recent_title">Nothing opened recently</string>
+    <string name="empty_recent_body">Files you open in the last 7 days appear here.</string>
+    <string name="fab_import_device">Import from device</string>
+    <string name="fab_scan_document">Scan document</string>
+    <string name="fab_create_new_pdf">Create new PDF</string>
+    <string name="scanner_unavailable">Document scanner requires Google Play services on this device.</string>
+    <string name="file_unavailable_badge">Unavailable</string>
+    <string name="file_unavailable_prompt">This file is no longer accessible. Remove it from the list?</string>
+    <string name="action_remove">Remove</string>
+
+    <!-- File Menu & Info -->
+    <string name="menu_rename">Rename</string>
+    <string name="menu_share">Share</string>
+    <string name="menu_add_favorite">Add to favorites</string>
+    <string name="menu_remove_favorite">Remove from favorites</string>
+    <string name="menu_add_bookmark">Add bookmark</string>
+    <string name="menu_remove_bookmark">Remove bookmark</string>
+    <string name="menu_edit_pdf">Edit PDF</string>
+    <string name="menu_annotate">Annotate</string>
+    <string name="menu_delete_from_list">Delete from app list</string>
+    <string name="menu_file_info">File info</string>
+    <string name="dialog_rename_title">Rename file</string>
+    <string name="dialog_rename_hint">File name</string>
+    <string name="rename_not_supported">This location does not allow renaming on device. Display name updated in SaWLim.</string>
+    <string name="dialog_remove_title">Remove from SaWLim?</string>
+    <string name="dialog_remove_body">The file on your device is not deleted.</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_ok">OK</string>
+    <string name="action_done">Done</string>
+    <string name="info_name">Name</string>
+    <string name="info_type">Type</string>
+    <string name="info_size">Size</string>
+    <string name="info_pages">Pages</string>
+    <string name="info_modified">Last modified</string>
+    <string name="info_location">Location</string>
+
+    <!-- Viewer -->
+    <string name="viewer_rotate">Rotate</string>
+    <string name="viewer_zoom">Zoom</string>
+    <string name="viewer_fit">Fit</string>
+    <string name="viewer_share">Share</string>
+    <string name="viewer_more">More</string>
+    <string name="bookmark_added">Bookmark added</string>
+    <string name="bookmark_removed">Bookmark removed</string>
+    <string name="page_counter">%1$d / %2$d</string>
+    <string name="page_announcement">Page %1$d of %2$d</string>
+    <string name="viewer_zero_pages">This PDF has no pages.</string>
+
+    <!-- Password Prompt -->
+    <string name="password_required_title">Password required</string>
+    <string name="password_hint">Enter password</string>
+    <string name="password_incorrect">Incorrect password</string>
+    <string name="password_attempts_left">Incorrect password (%1$d attempts remaining)</string>
+    <string name="password_locked">Too many attempts. Try again in %1$d seconds.</string>
+    <string name="action_open">Open</string>
+
+    <!-- Corrupted & Errors -->
+    <string name="error_corrupted_title">This file can\'t be opened</string>
+    <string name="error_corrupted_body">The file may be damaged or incomplete.</string>
+    <string name="action_try_again">Try again</string>
+    <string name="action_remove_from_list">Remove from list</string>
+    <string name="error_disk_full">Not enough storage. Free up space and try again.</string>
+    <string name="error_not_found">File could not be found.</string>
+    <string name="error_permission_revoked">This file is no longer accessible. Remove it from the list?</string>
+    <string name="error_oom">Out of memory while rendering page. Retrying at lower resolution.</string>
+    <string name="error_unsupported">This file format is not supported.</string>
+    <string name="error_unknown">Something went wrong. Please try again.</string>
+
+    <!-- Edit PDF & Annotations -->
+    <string name="edit_pdf_title">Edit PDF</string>
+    <string name="segment_edit">Edit</string>
+    <string name="segment_annotate">Annotate</string>
+    <string name="segment_sign">Sign</string>
+    <string name="sign_coming_soon">Signatures are coming in a future update.</string>
+    <string name="tool_text">Text</string>
+    <string name="tool_highlight">Highlight</string>
+    <string name="tool_underline">Underline</string>
+    <string name="tool_strike">Strike</string>
+    <string name="tool_draw">Draw</string>
+    <string name="tool_shapes">Shapes</string>
+    <string name="tool_image">Image</string>
+    <string name="tool_note">Note</string>
+    <string name="no_selectable_text">This PDF has no selectable text.</string>
+    <string name="shape_rectangle">Rectangle</string>
+    <string name="shape_ellipse">Ellipse</string>
+    <string name="shape_line">Line</string>
+    <string name="enter_text_hint">Enter text…</string>
+    <string name="enter_note_hint">Sticky note text…</string>
+
+    <string name="annotations_title">Annotations</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_redo">Redo</string>
+    <string name="action_clear">Clear</string>
+    <string name="clear_annotations_title">Clear annotations?</string>
+    <string name="clear_annotations_body">Unsaved annotations on this session will be cleared.</string>
+    <string name="saved_snackbar">Saved</string>
+    <string name="save_as_copy">Save as copy</string>
+    <string name="overwrite_original">Overwrite original</string>
+    <string name="confirm_overwrite_title">Overwrite original file?</string>
+    <string name="confirm_overwrite_body">This will modify the original PDF file.</string>
+    <string name="color_red">Red</string>
+    <string name="color_orange">Orange</string>
+    <string name="color_yellow">Yellow</string>
+    <string name="color_blue">Blue</string>
+    <string name="color_black">Black</string>
+
+    <!-- Text & Documents & Text Viewer -->
+    <string name="text_docs_title">Text &amp; Documents</string>
+    <string name="text_docs_hero_title">Text Files\n&amp; More</string>
+    <string name="text_docs_hero_body">Read and manage your TXT, DOCX and other files.</string>
+    <string name="type_docx">DOCX Document</string>
+    <string name="type_docx_ext">.docx</string>
+    <string name="type_txt">TXT File</string>
+    <string name="type_txt_ext">.txt</string>
+    <string name="type_xlsx">XLSX Spreadsheet</string>
+    <string name="type_xlsx_ext">.xlsx</string>
+    <string name="type_pptx">PPTX Presentation</string>
+    <string name="type_pptx_ext">.pptx</string>
+    <string name="type_other">Other Files</string>
+    <string name="type_other_ext">.pdf, .epub, etc.</string>
+    <string name="pptx_unsupported_message">Presentations can be opened in a compatible app. Share this file to open it there.</string>
+    <string name="docx_basic_banner">Basic text view. Formatting, images, and tables are not shown.</string>
+    <string name="encoding_fallback_banner">Showing text with a different encoding.</string>
+    <string name="text_action_edit">Edit</string>
+    <string name="text_action_select">Select</string>
+    <string name="text_action_discard">Discard</string>
+    <string name="text_copied">Copied to clipboard</string>
+
+    <!-- PDF Tools -->
+    <string name="tools_title">PDF Tools</string>
+    <string name="tools_subtitle">More tools, more control</string>
+    <string name="tool_merge">Merge PDF</string>
+    <string name="tool_merge_sub">Combine files</string>
+    <string name="tool_compress">Compress PDF</string>
+    <string name="tool_compress_sub">Reduce size</string>
+    <string name="tool_rotate">Rotate PDF</string>
+    <string name="tool_rotate_sub">Rotate pages</string>
+    <string name="tool_protect">Protect PDF</string>
+    <string name="tool_protect_sub">Add password</string>
+    <string name="tool_unlock">Unlock PDF</string>
+    <string name="tool_unlock_sub">Remove password</string>
+    <string name="tool_pdf_to_image">PDF to Image</string>
+    <string name="tool_pdf_to_image_sub">Export images</string>
+    <string name="tool_image_to_pdf">Image to PDF</string>
+    <string name="tool_image_to_pdf_sub">Convert images</string>
+    <string name="tool_split">Split PDF</string>
+    <string name="tool_split_sub">Extract pages</string>
+    <string name="tools_quick_title">Quick &amp; Easy</string>
+    <string name="tools_quick_subtitle">All tools are free and easy to use.</string>
+
+    <!-- Tool Flow UI -->
+    <string name="tool_pick_files">Pick PDF Files</string>
+    <string name="tool_pick_file">Pick PDF File</string>
+    <string name="tool_pick_images">Pick Images</string>
+    <string name="tool_pick_doc">Pick Document</string>
+    <string name="tool_run">Run</string>
+    <string name="tool_processing">Processing…</string>
+    <string name="tool_success_title">Complete!</string>
+    <string name="tool_save_as">Save as</string>
+    <string name="tool_already_optimized">This file is already optimized. No smaller version was created.</string>
+    <string name="tool_basic_conversion_badge">Basic conversion</string>
+    <string name="tool_split_ranges_hint">Page ranges (e.g. 1-3, 7)</string>
+    <string name="tool_split_one_per_page">Split into one file per page</string>
+    <string name="tool_compress_high">High Quality (Lossless)</string>
+    <string name="tool_compress_medium">Medium (Balanced)</string>
+    <string name="tool_compress_low">Low (Smallest size)</string>
+    <string name="tool_protect_pass_1">Password (min 6 characters)</string>
+    <string name="tool_protect_pass_2">Confirm password</string>
+    <string name="tool_protect_mismatch">Passwords do not match</string>
+    <string name="tool_protect_too_short">Password must be at least 6 characters</string>
+    <string name="tool_rotate_angle">Rotation angle</string>
+    <string name="tool_rotate_all_pages">Rotate all pages</string>
+    <string name="tool_rotate_ranges">Page ranges (leave blank for all)</string>
+    <string name="tool_image_format">Format</string>
+    <string name="tool_image_dpi">Resolution (DPI)</string>
+    <string name="tool_image_fit_a4">Fit to A4</string>
+    <string name="tool_image_original_size">Match image size</string>
+    <string name="tool_merge_need_two">Select at least two PDFs to merge.</string>
+    <string name="tool_invalid_ranges">Invalid page range format.</string>
+
+    <!-- More Files & Tools -->
+    <string name="more_tools_title">More Files &amp; Tools</string>
+    <string name="more_section_converters">File Converters</string>
+    <string name="more_section_utilities">Utilities</string>
+    <string name="more_section_cloud">Cloud &amp; Share</string>
+    <string name="converter_pdf_to_word">PDF\nto Word</string>
+    <string name="converter_word_to_pdf">Word\nto PDF</string>
+    <string name="converter_excel_to_pdf">Excel\nto PDF</string>
+    <string name="converter_image_to_pdf">Image\nto PDF</string>
+    <string name="label_basic">Basic</string>
+    <string name="utility_compress">Compress</string>
+    <string name="utility_extract">Extract</string>
+    <string name="utility_protect">Protect</string>
+    <string name="utility_unlock">Unlock</string>
+    <string name="cloud_drive">Drive</string>
+    <string name="cloud_dropbox">Dropbox</string>
+    <string name="cloud_onedrive">OneDrive</string>
+    <string name="cloud_share">Share</string>
+    <string name="premium_card_title">Premium Features</string>
+    <string name="premium_card_subtitle">Unlock more powerful tools</string>
+    <string name="pdf_to_word_notice">PDF to Word extracts selectable text into a basic document. Layout and images are not preserved.</string>
+
+    <!-- Bookmarks -->
+    <string name="bookmarks_title">Bookmarks</string>
+    <string name="bookmarks_subtitle">Pages you saved</string>
+    <string name="bookmarks_row_meta">Page %1$d • %2$s</string>
+    <string name="empty_bookmarks_title">No bookmarks</string>
+    <string name="empty_bookmarks_body">Tap the bookmark icon while reading to save a page here.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Preferences &amp; info</string>
+    <string name="settings_section_profile">Profile</string>
+    <string name="settings_name">Name</string>
+    <string name="settings_name_dialog_title">Your Name</string>
+    <string name="settings_section_browsing">Browsing</string>
+    <string name="settings_default_sort">Default sort</string>
+    <string name="sort_recent">Recent</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_size">Size</string>
+    <string name="settings_show_grid">Show grid by default</string>
+    <string name="settings_section_data">Data</string>
+    <string name="settings_clear_recent">Clear recent files</string>
+    <string name="settings_clear_recent_confirm">Remove all files from your recent history? Device files are not deleted.</string>
+    <string name="settings_clear_bookmarks">Clear bookmarks</string>
+    <string name="settings_clear_bookmarks_confirm">Remove all saved bookmarks?</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_version">Version</string>
+    <string name="settings_privacy_policy">Privacy policy</string>
+    <string name="privacy_policy_url">https://sawlim.app/privacy</string>
+    <string name="settings_rate_app">Rate SaWLim</string>
+    <string name="settings_licenses">Open-source licenses</string>
+    <string name="licenses_body">Inter (SIL OFL 1.1)\nJetBrains Mono (SIL OFL 1.1)\nCaveat (SIL OFL 1.1)\nPDFBox-Android (Apache 2.0)\nCoil (Apache 2.0)\nAndroidX &amp; Jetpack Compose (Apache 2.0)</string>
+
+    <!-- Premium -->
+    <string name="premium_title">Premium</string>
+    <string name="premium_unavailable">Premium purchases are not available in this version.</string>
+    <string name="premium_included_title">Included today in SaWLim</string>
+    <string name="premium_feature_1">Smooth PDF reading, zoom, and bookmarks</string>
+    <string name="premium_feature_2">Merge, split, compress, rotate, protect &amp; unlock PDFs</string>
+    <string name="premium_feature_3">PDF annotations, text editing, and image conversion</string>
+    <string name="premium_feature_4">Text, DOCX, and XLSX basic viewing &amp; PDF export</string>
+
+    <!-- Formatting & Plurals -->
+    <string name="date_today">Today</string>
+    <string name="date_yesterday">Yesterday</string>
+    <string name="size_kb">%1$d KB</string>
+    <string name="size_mb">%1$.1f MB</string>
+    <string name="metadata_two_parts">%1$s • %2$s</string>
+    <plurals name="page_count">
+        <item quantity="one">%1$d Page</item>
+        <item quantity="other">%1$d Pages</item>
+    </plurals>
+
+    <!-- Content Descriptions -->
+    <string name="cd_back">Back</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_more">More options</string>
+    <string name="cd_grid_view">Switch to grid view</string>
+    <string name="cd_list_view">Switch to list view</string>
+    <string name="cd_favorite_add">Add to favorites</string>
+    <string name="cd_favorite_remove">Remove from favorites</string>
+    <string name="cd_bookmark_add">Add bookmark</string>
+    <string name="cd_bookmark_remove">Remove bookmark</string>
+    <string name="cd_add_file">Add file</string>
+    <string name="cd_sort">Sort</string>
+    <string name="cd_pen">Ink pen tool</string>
+    <string name="cd_prev_page">Previous page</string>
+    <string name="cd_next_page">Next page</string>
+    <string name="cd_zoom_in">Zoom in</string>
+    <string name="cd_zoom_out">Zoom out</string>
+    <string name="cd_toggle_password">Toggle password visibility</string>
+    <string name="cd_move_up">Move up</string>
+    <string name="cd_move_down">Move down</string>
+    <string name="cd_app_logo">SaWLim PDF icon</string>
+
+    <!-- Added Production Features -->
+    <string name="settings_manage_folder">Document folder</string>
+    <string name="settings_folder_connected">Connected</string>
+    <string name="settings_folder_not_set">Not connected</string>
+    <string name="action_scan_folder">Scan folder</string>
+    <string name="folder_scan_complete">Indexed %1$d documents from folder</string>
+    <string name="settings_privacy_body">SaWLim works 100%% offline on your device.\n\nAll PDFs, text files, edits, annotations, and bookmarks remain strictly in your local storage and folders you explicitly grant via Android Storage Access Framework. Zero analytics, telemetry, or files are uploaded to external servers.</string>
+
+    <string name="viewer_jump_to_page_title">Go to page</string>
+    <string name="viewer_page_number_hint">Page number (1–%1$d)</string>
+    <string name="viewer_jump">Go</string>
+    <string name="viewer_invalid_page">Enter a valid page between 1 and %1$d</string>
+
+    <string name="edit_sign_title">Draw signature</string>
+    <string name="edit_sign_hint">Sign inside the box below</string>
+    <string name="edit_sign_clear">Clear</string>
+    <string name="edit_sign_apply">Place Signature</string>
+    <string name="edit_sign_tap_place">Tap on the page to place your signature</string>
+    <string name="edit_delete_selected">Delete selected</string>
+    <string name="edit_saved_copy_msg">Saved edited PDF: %1$s</string>
+    <string name="edit_text_box_draw_hint">Drag to highlight or tap text</string>
+
+    <string name="pptx_basic_banner">Basic slide text view. Slide layouts, charts, and animations are not shown.</string>
+    <string name="text_edit_lines_chars">%1$d lines • %2$d characters</string>
+    <string name="text_save_inplace">Save</string>
+    <string name="text_save_as_copy">Save as copy</string>
+</resources>

@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <!-- Google Drive triangle -->
+    <path
+        android:fillColor="#FF0F9D58"
+        android:pathData="M9.5,4 L2.5,16.2 L6,22.2 L13,10 Z" />
+    <path
+        android:fillColor="#FFF4B400"
+        android:pathData="M9.5,4 L18.5,4 L25.5,16.2 L16.5,16.2 Z" />
+    <path
+        android:fillColor="#FF4285F4"
+        android:pathData="M6,22.2 L22,22.2 L25.5,16.2 L9.5,16.2 Z" />
+</vector>

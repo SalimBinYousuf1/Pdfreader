@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <!-- Dropbox diamonds -->
+    <path
+        android:fillColor="#FF0061FF"
+        android:pathData="M8.5,4 L2,8.2 L8.5,12.4 L14,8.2 Z" />
+    <path
+        android:fillColor="#FF0061FF"
+        android:pathData="M19.5,4 L14,8.2 L19.5,12.4 L26,8.2 Z" />
+    <path
+        android:fillColor="#FF0061FF"
+        android:pathData="M2,16.6 L8.5,20.8 L14,16.6 L8.5,12.4 Z" />
+    <path
+        android:fillColor="#FF0061FF"
+        android:pathData="M19.5,12.4 L14,16.6 L19.5,20.8 L26,16.6 Z" />
+    <path
+        android:fillColor="#FF0061FF"
+        android:pathData="M8.5,21.8 L14,17.6 L19.5,21.8 L14,25.5 Z" />
+</vector>

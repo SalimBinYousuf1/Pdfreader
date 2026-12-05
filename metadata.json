@@ -1,0 +1,6 @@
+{
+  "name": "SaWLim",
+  "description": "Native Android PDF reader, manager, editor, and document toolkit.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

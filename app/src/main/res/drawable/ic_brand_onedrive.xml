@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <!-- OneDrive overlapping cloud -->
+    <path
+        android:fillColor="#FF0364B8"
+        android:pathData="M17.5,11 C16.3,8.1 13.4,6 10,6 C5.6,6 2,9.6 2,14 C2,18.4 5.6,22 10,22 L17.5,22 Z" />
+    <path
+        android:fillColor="#FF28A8EA"
+        android:pathData="M20.5,12 C20.1,12 19.7,12.05 19.3,12.15 C18.2,9.7 15.8,8 13,8 C9.1,8 6,11.1 6,15 C6,18.9 9.1,22 13,22 L20.5,22 C23.5,22 26,19.5 26,16.5 C26,13.5 23.5,12 20.5,12 Z" />
+</vector>

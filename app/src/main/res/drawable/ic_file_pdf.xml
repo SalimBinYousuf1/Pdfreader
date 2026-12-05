@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="44dp"
+    android:height="44dp"
+    android:viewportWidth="44"
+    android:viewportHeight="44">
+    <!-- Document body with folded top-right corner -->
+    <path
+        android:fillColor="#FFE5322D"
+        android:pathData="M9,4 L27,4 L36,13 L36,38 C36,39.66 34.66,41 33,41 L9,41 C7.34,41 6,39.66 6,38 L6,7 C6,5.34 7.34,4 9,4 Z" />
+    <!-- Bottom edge stripe -->
+    <path
+        android:fillColor="#FFC41E22"
+        android:pathData="M6,36 L36,36 L36,38 C36,39.66 34.66,41 33,41 L9,41 C7.34,41 6,39.66 6,38 Z" />
+    <!-- Folded corner highlight -->
+    <path
+        android:fillColor="#FFFF8A80"
+        android:fillAlpha="0.55"
+        android:pathData="M27,4 L27,11 C27,12.1 27.9,13 29,13 L36,13 Z" />
+</vector>

@@ -12,11 +12,11 @@ import com.example.data.saf.DocumentMetadataReader
 import com.example.data.saf.UriResolver
 import com.example.pdf.OfficeAndTextProcessor
 import com.example.pdf.PageBitmapCache
+import com.example.pdf.PdfBoxInitializer
 import com.example.pdf.PdfPasswordStore
 import com.example.pdf.PdfRenderEngine
 import com.example.pdf.PdfWriter
 import com.example.pdf.ShareHelper
-import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -79,7 +79,7 @@ class SaWLimApp : Application() {
         }
         container = AppContainer(this)
         appScope.launch {
-            PDFBoxResourceLoader.init(applicationContext)
+            PdfBoxInitializer.ensureInitialized(applicationContext)
         }
     }
 }

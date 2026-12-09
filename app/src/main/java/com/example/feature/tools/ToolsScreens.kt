@@ -2,6 +2,7 @@ package com.example.feature.tools
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,7 +36,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.MergeType
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.ArrowDownward
@@ -63,9 +66,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -120,8 +123,13 @@ import com.example.ui.components.ToolTile
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
+import com.example.ui.theme.tactileRaised
 import com.example.util.Formatters
 import com.example.util.PasswordValidationResult
+import com.example.util.SafInitialUriHelper
+import com.example.util.safeLaunch
+import com.example.util.safeLaunchMultiPhotoPicker
+import com.example.util.safeStartActivity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -140,6 +148,7 @@ private data class ToolGridSpec(
 @Composable
 fun ToolsScreen(
     onClose: () -> Unit,
+    onOpenPdfMaker: () -> Unit,
     onSelectTool: (ToolType) -> Unit,
     onSelectBottomTab: (BottomNavTab) -> Unit
 ) {
@@ -206,7 +215,52 @@ fun ToolsScreen(
                             text = stringResource(R.string.tools_subtitle),
                             style = SaWLimTextStyles.Subtitle
                         )
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 76.dp)
+                                .tactileRaised(cornerRadius = SaWLimDimens.CardRadius, elevation = 7.dp)
+                                .clickable(onClick = onOpenPdfMaker)
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("tools_pdf_maker_card"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SaWLimColors.PrimaryGradient),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.NoteAdd,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.pdf_maker_tool_title),
+                                    style = SaWLimTextStyles.SectionTitle.copy(fontSize = 16.sp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.pdf_maker_tool_sub),
+                                    style = SaWLimTextStyles.Caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = SaWLimColors.TextTertiary
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
                     }
                 }
 
@@ -293,9 +347,34 @@ class ToolFlowViewModel(
     private val _uiState = MutableStateFlow(ToolFlowUiState(tool = tool))
     val uiState: StateFlow<ToolFlowUiState> = _uiState.asStateFlow()
 
+    private var pendingSplitParams: Pair<String, Boolean>? = null
+    private var pendingPdfToImageParams: Pair<ImageExportFormat, Int>? = null
+
     init {
         if (!preselectedEncodedUri.isNullOrBlank()) {
             addPickedUris(listOf(Uri.parse(Uri.decode(preselectedEncodedUri))))
+        }
+    }
+
+    fun stageSplitForTree(rangesText: String, onePerPage: Boolean) {
+        pendingSplitParams = rangesText to onePerPage
+        pendingPdfToImageParams = null
+    }
+
+    fun stagePdfToImageForTree(format: ImageExportFormat, dpi: Int) {
+        pendingPdfToImageParams = format to dpi
+        pendingSplitParams = null
+    }
+
+    fun onTreePicked(treeUri: Uri?) {
+        val split = pendingSplitParams
+        val pdfToImg = pendingPdfToImageParams
+        pendingSplitParams = null
+        pendingPdfToImageParams = null
+        if (split != null) {
+            runSplit(split.first, split.second, treeUri)
+        } else if (pdfToImg != null) {
+            runPdfToImage(pdfToImg.first, pdfToImg.second, treeUri)
         }
     }
 
@@ -474,23 +553,27 @@ fun ToolFlowRoute(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var pendingTreeAction by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
-
     val singlePdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.addPickedUris(listOf(uri))
     }
     val multiPdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.addPickedUris(uris)
     }
-    val multiImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    val multiImagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.addPickedUris(uris)
+    }
+    val fallbackMultiImagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
         if (uris.isNotEmpty()) viewModel.addPickedUris(uris)
     }
     val officePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.addPickedUris(listOf(uri))
     }
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
-        pendingTreeAction?.invoke(treeUri)
-        pendingTreeAction = null
+        viewModel.onTreePicked(treeUri)
     }
 
     val saveAsLauncher = rememberLauncherForActivityResult(
@@ -510,32 +593,48 @@ fun ToolFlowRoute(
         }
     }
 
+    val onPickerUnavailable: () -> Unit = {
+        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+    }
+
+    val launchTreeWithFallback: () -> Unit = {
+        val ok = treePicker.safeLaunch(SafInitialUriHelper.defaultDocumentsInitialUri()) {
+            val fallbackOk = treePicker.safeLaunch(null)
+            if (!fallbackOk) {
+                viewModel.onTreePicked(null)
+            }
+        }
+        if (!ok) {
+            // Handled in failure callback
+        }
+    }
+
     ToolFlowScreen(
         state = state,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onPickFiles = {
             when (viewModel.tool) {
-                ToolType.MERGE -> multiPdfPicker.launch(arrayOf("application/pdf"))
-                ToolType.IMAGE_TO_PDF -> multiImagePicker.launch(arrayOf("image/*"))
-                ToolType.WORD_TO_PDF -> officePicker.launch(arrayOf(DocType.Docx.mimeType))
-                ToolType.EXCEL_TO_PDF -> officePicker.launch(arrayOf(DocType.Xlsx.mimeType))
-                else -> singlePdfPicker.launch(arrayOf("application/pdf"))
+                ToolType.MERGE -> multiPdfPicker.safeLaunch(arrayOf("application/pdf", "application/x-pdf"), onPickerUnavailable)
+                ToolType.IMAGE_TO_PDF -> safeLaunchMultiPhotoPicker(multiImagePicker, fallbackMultiImagePicker, onPickerUnavailable)
+                ToolType.WORD_TO_PDF -> officePicker.safeLaunch(arrayOf(DocType.Docx.mimeType), onPickerUnavailable)
+                ToolType.EXCEL_TO_PDF -> officePicker.safeLaunch(arrayOf(DocType.Xlsx.mimeType), onPickerUnavailable)
+                else -> singlePdfPicker.safeLaunch(arrayOf("application/pdf", "application/x-pdf"), onPickerUnavailable)
             }
         },
         onMoveInput = viewModel::moveInput,
         onRemoveInput = viewModel::removeInput,
         onRunSplit = { ranges, onePerPage ->
             if (onePerPage) {
-                pendingTreeAction = { tree -> viewModel.runSplit(ranges, true, tree) }
-                treePicker.launch(null)
+                viewModel.stageSplitForTree(ranges, true)
+                launchTreeWithFallback()
             } else {
                 viewModel.runSplit(ranges, false, null)
             }
         },
         onRunPdfToImage = { format, dpi ->
-            pendingTreeAction = { tree -> viewModel.runPdfToImage(format, dpi, tree) }
-            treePicker.launch(null)
+            viewModel.stagePdfToImageForTree(format, dpi)
+            launchTreeWithFallback()
         },
         onRunMerge = viewModel::runMerge,
         onRunCompress = viewModel::runCompress,
@@ -554,12 +653,18 @@ fun ToolFlowRoute(
                 ToolType.PDF_TO_WORD -> "Converted.docx"
                 else -> "SaWLim_Output.pdf"
             }
-            saveAsLauncher.launch(defaultName)
+            saveAsLauncher.safeLaunch(defaultName, onPickerUnavailable)
         },
         onShareResult = { uri ->
             scope.launch {
                 val intent = viewModel.buildShareIntent(uri)
-                if (intent != null) context.startActivity(intent)
+                if (intent != null) {
+                    safeStartActivity(context, intent) {
+                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app)) }
+                    }
+                } else {
+                    snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                }
             }
         },
         onOpenResult = { uri ->
@@ -641,7 +746,7 @@ fun ToolFlowScreen(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(
             modifier = Modifier

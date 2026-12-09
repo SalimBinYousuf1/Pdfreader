@@ -20,6 +20,7 @@ import com.example.domain.model.StagedAnnotation
 import com.example.util.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -34,23 +35,23 @@ class FileRepository(
 ) {
     fun observeAll(): Flow<List<FileItem>> = documentDao.observeAll().map { list ->
         list.map { it.toDomain(uriResolver.isUriAccessible(it.uri)) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     fun observeRecent(): Flow<List<FileItem>> = documentDao.observeRecent().map { list ->
         list.map { it.toDomain(uriResolver.isUriAccessible(it.uri)) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     fun observeFavorites(): Flow<List<FileItem>> = documentDao.observeFavorites().map { list ->
         list.map { it.toDomain(uriResolver.isUriAccessible(it.uri)) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     fun observeLargeFiles(): Flow<List<FileItem>> = documentDao.observeLargeFiles().map { list ->
         list.map { it.toDomain(uriResolver.isUriAccessible(it.uri)) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     fun observeByUri(uri: String): Flow<FileItem?> = documentDao.observeByUri(uri).map { entity ->
         entity?.toDomain(uriResolver.isUriAccessible(entity.uri))
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun getByUri(uri: String): FileItem? = withContext(Dispatchers.IO) {
         documentDao.getByUri(uri)?.let { it.toDomain(uriResolver.isUriAccessible(it.uri)) }
@@ -267,7 +268,7 @@ class BookmarkRepository(
                 available = uriResolver.isUriAccessible(item.uri)
             )
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     fun observeBookmarkedPages(uriString: String): Flow<Set<Int>> =
         bookmarkDao.observeBookmarkedPages(uriString).map { it.toSet() }

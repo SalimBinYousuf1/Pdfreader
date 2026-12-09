@@ -337,6 +337,8 @@
     <string name="cd_toggle_password">Toggle password visibility</string>
     <string name="cd_move_up">Move up</string>
     <string name="cd_move_down">Move down</string>
+    <string name="cd_decrease_pages">Decrease page count</string>
+    <string name="cd_increase_pages">Increase page count</string>
     <string name="cd_app_logo">SaWLim PDF icon</string>
 
     <!-- Added Production Features -->
@@ -365,4 +367,153 @@
     <string name="text_edit_lines_chars">%1$d lines • %2$d characters</string>
     <string name="text_save_inplace">Save</string>
     <string name="text_save_as_copy">Save as copy</string>
+
+    <!-- PDF Maker -->
+    <string name="pdf_maker_title">PDF Maker</string>
+    <string name="pdf_maker_subtitle">Create custom multi-page PDFs</string>
+    <string name="pdf_maker_tool_title">Create Custom PDF</string>
+    <string name="pdf_maker_tool_sub">Blank, Ruled, Grid, Cornell &amp; Document layouts</string>
+    <string name="pdf_maker_file_name">PDF file name</string>
+    <string name="pdf_maker_doc_title">Document title (optional)</string>
+    <string name="pdf_maker_doc_subtitle">Subtitle or header note (optional)</string>
+    <string name="pdf_maker_body_hint">Write paragraphs or notes to include in your PDF…</string>
+    <string name="pdf_maker_template">Page Template</string>
+    <string name="template_blank">Blank</string>
+    <string name="template_lined">Ruled</string>
+    <string name="template_grid">Grid</string>
+    <string name="template_cornell">Cornell</string>
+    <string name="template_document">Document</string>
+    <string name="pdf_maker_page_size">Page Size</string>
+    <string name="page_size_a4">A4</string>
+    <string name="page_size_letter">Letter</string>
+    <string name="page_size_legal">Legal</string>
+    <string name="pdf_maker_orientation">Orientation</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="orientation_landscape">Landscape</string>
+    <string name="pdf_maker_pages">Pages</string>
+    <string name="pdf_maker_add_images">Add Images</string>
+    <string name="pdf_maker_images_count">%1$d image(s) attached</string>
+    <string name="pdf_maker_create_open">Create &amp; Open</string>
+    <string name="pdf_maker_create_edit">Create &amp; Edit</string>
+    <string name="pdf_maker_preview">Live Page Preview</string>
+    <string name="pdf_maker_content_section">Document Content</string>
+
+    <!-- Standard Editor Enhancements -->
+    <string name="edit_page_actions">Pages</string>
+    <string name="edit_add_blank_page">Add Blank Page</string>
+    <string name="edit_duplicate_page">Duplicate Page</string>
+    <string name="edit_rotate_page">Rotate 90°</string>
+    <string name="edit_delete_page">Delete Page</string>
+    <string name="edit_text_size">Size</string>
+    <string name="edit_edit_text">Edit Text</string>
+    <string name="edit_quick_save_copy">Quick save to SaWLim</string>
+    <string name="edit_page_added">Blank page added</string>
+    <string name="edit_page_duplicated">Page duplicated</string>
+    <string name="edit_page_deleted">Page deleted</string>
+    <string name="edit_page_rotated">Page rotated 90°</string>
+    <string name="edit_cannot_delete_last_page">Cannot delete the only remaining page</string>
+    <string name="edit_sign_color">Ink color</string>
+    <string name="edit_color_green">Green</string>
+    <string name="edit_resize_hint">Drag corner to resize or double-tap text to edit</string>
+
+    <!-- Guarded Intents, Permissions UX & Standard Editor Extensions -->
+    <string name="error_no_file_picker">No file picker is available on this device.</string>
+    <string name="error_no_share_app">No compatible app found to open or share this file.</string>
+    <string name="action_pick_files_directly">Pick Files Directly</string>
+    <string name="access_cancelled_hint">No folder selected. Tap Allow Access anytime, or pick files directly.</string>
+    <string name="fab_camera_to_pdf">Camera to PDF</string>
+    <string name="error_camera_unavailable">Camera app unavailable on this device.</string>
+    <string name="action_connect_folder">Connect Folder</string>
+    <string name="edit_move_page_left">Move Page Earlier</string>
+    <string name="edit_move_page_right">Move Page Later</string>
+    <string name="edit_page_moved">Page order updated</string>
+    <string name="edit_zoom_toggle">Toggle Zoom</string>
+    <string name="edit_zoom_fit">Reset Zoom</string>
+
+    <!-- Pro PDF Editor Studio -->
+    <string name="pro_mode_markup">Markup</string>
+    <string name="pro_mode_sign_fill">Sign &amp; Fill</string>
+    <string name="pro_tool_select">Select</string>
+    <string name="pro_tool_add_text">Add Text</string>
+    <string name="pro_tool_whiteout">Whiteout</string>
+    <string name="pro_tool_redact">Redact</string>
+    <string name="pro_tool_marker">Marker</string>
+    <string name="pro_tool_stamp">Stamp</string>
+    <string name="pro_tool_date">Date</string>
+    <string name="pro_shape_arrow">Arrow</string>
+    <string name="pro_shape_check">Check</string>
+    <string name="pro_shape_cross">Cross</string>
+    <string name="pro_shape_fill">Fill</string>
+    <string name="pro_bg_patch">Patch</string>
+    <string name="pro_unsaved_badge">Edited • Unsaved</string>
+    <string name="pro_tap_to_place">Tap on the PDF page where you want to place this item</string>
+    <string name="pro_edit_text_hint">Tap outlined PDF text to edit it, or tap empty space to add new text</string>
+    <string name="pro_edit_text_empty_hint">Scanned/image PDF — tap anywhere on the page to add formatted text</string>
+    <string name="pro_drag_cover_hint">Drag across any area of the page to cover or redact it</string>
+    <string name="pro_duplicate_object">Duplicate object</string>
+    <string name="pro_bring_to_front">Bring to front</string>
+    <string name="pro_unsaved_title">Discard unsaved edits?</string>
+    <string name="pro_unsaved_body">You have unsaved changes on this PDF. Leave without saving?</string>
+    <string name="pro_discard">Discard</string>
+    <string name="pro_organizer_title">Organize Pages</string>
+    <string name="pro_organizer_subtitle">%1$d pages • Tap page to open or reorder below</string>
+    <string name="pro_insert_page">Insert Page</string>
+    <string name="pro_signature_studio">Fill &amp; Sign</string>
+    <string name="pro_sig_saved">Saved</string>
+    <string name="pro_sig_draw">Draw</string>
+    <string name="pro_sig_type">Type</string>
+    <string name="pro_sig_empty_saved">No saved signatures yet. Switch to Draw to create your first reusable signature.</string>
+    <string name="pro_sig_save_library">Save to my signatures</string>
+    <string name="pro_sig_label_hint">Signature label (e.g. Initials, Full Name)</string>
+    <string name="pro_sig_type_hint">Type your full name or initials</string>
+    <string name="pro_stamp_title">Choose Stamp</string>
+    <string name="pro_stamp_custom_hint">Custom stamp label (optional)</string>
+    <string name="pro_stamp_use_custom">Place Custom Stamp</string>
+
+    <!-- Multi-Theme Switcher -->
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_theme_mode">Theme</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_neumorphic">Soft 3D</string>
+    <string name="home_theme_swipe_hint">Swipe left/right to switch theme</string>
+
+    <!-- Workstation Pro Editor Capabilities -->
+    <string name="pro_find_placeholder">Find text on page or document…</string>
+    <string name="pro_find_no_matches">0 matches</string>
+    <string name="pro_find_match_count">%1$d / %2$d</string>
+    <string name="pro_find_highlight_all">Highlight All</string>
+    <string name="pro_find_redact_all">Redact All</string>
+    <string name="pro_find_action">Find &amp; Redact</string>
+    <string name="pro_watermark_title">Watermark &amp; Numbering</string>
+    <string name="pro_watermark_text">Watermark text (optional)</string>
+    <string name="pro_page_numbers_toggle">Add page numbers (Page 1 of N)</string>
+    <string name="pro_bates_prefix">Header / Bates prefix (optional)</string>
+    <string name="pro_opacity_label">Opacity</string>
+    <string name="pro_nudge_label">Nudge</string>
+    <string name="pro_snap_guides">Snap Guides</string>
+    <string name="pro_extract_selected">Extract (%1$d)</string>
+    <string name="pro_select_pages">Select</string>
+    <string name="pro_autofill_name">My Name</string>
+
+    <!-- Markdown, Legal Pleading & Formatting -->
+    <string name="template_legal_pleading">Legal Pleading</string>
+    <string name="pdf_maker_presets">Document Presets</string>
+    <string name="preset_blank_custom">Blank / Custom</string>
+    <string name="preset_court_motion">Court Motion</string>
+    <string name="preset_affidavit">Sworn Affidavit</string>
+    <string name="preset_legal_notice">Legal Notice</string>
+    <string name="preset_agreement_nda">Contract / NDA</string>
+    <string name="preset_exec_brief">Executive Brief</string>
+    <string name="legal_clauses_label">Legal Clauses</string>
+    <string name="clause_verification">Verification</string>
+    <string name="clause_jurat">Jurat / Oath</string>
+    <string name="clause_service">Cert. of Service</string>
+    <string name="clause_without_prejudice">Without Prejudice</string>
+    <string name="clause_signature_block">Counsel Sign-off</string>
+    <string name="clause_exhibit">Exhibit Label</string>
+    <string name="markdown_preview_toggle">Preview</string>
+    <string name="markdown_raw_toggle">Source</string>
+    <string name="markdown_hint_caption">Supports Markdown: **bold**, *italic*, __underline__, ~~strike~~, #, -, 1., &gt;, ---</string>
+    <string name="cd_strikethrough">Strikethrough</string>
 </resources>

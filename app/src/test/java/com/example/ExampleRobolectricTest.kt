@@ -1,21 +1,32 @@
 package com.example
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.prefs.AppPreferences
 import com.example.data.local.AnnotationEntity
 import com.example.data.local.AppDatabase
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.DocumentEntity
+import com.example.domain.model.EditorPageSlot
 import com.example.domain.model.NormPoint
 import com.example.domain.model.NormRect
+import com.example.domain.model.PdfMakerConfig
+import com.example.domain.model.PdfOrientation
+import com.example.domain.model.PdfPageSizePreset
+import com.example.domain.model.PdfPageSource
+import com.example.domain.model.PdfTemplate
 import com.example.domain.model.ShapeKind
 import com.example.domain.model.StagedAnnotation
 import com.example.domain.model.ToolResult
 import com.example.pdf.OfficeAndTextProcessor
 import com.example.pdf.PdfPasswordStore
 import com.example.pdf.PdfWriter
+import com.example.util.BitmapDecodeUtils
 import com.example.util.Formatters
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -23,6 +34,8 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -201,5 +214,153 @@ class ExampleRobolectricTest {
         val docxRes = processor.readDocxAsText(Uri.fromFile(docxFile).toString()).getOrThrow()
         assertTrue(docxRes.fullText.contains("Hello Word"))
         assertTrue(docxRes.isBasicDocxView)
+    }
+
+    @Test
+    fun `pdf maker creates formatted multi-page PDF with templates and images`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PDFBoxResourceLoader.init(context)
+        val writer = PdfWriter(context, PdfPasswordStore())
+
+        val imgFile = File(context.cacheDir, "maker_img.png")
+        val bmp = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+        imgFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        val longBody = (1..120).joinToString("\n") { "Paragraph line $it for SaWLim PDF Maker pagination check." }
+        val uri = writer.createFormattedPdf(
+            PdfMakerConfig(
+                fileName = "StudyNotes.pdf",
+                title = "Physics Chapter 1",
+                subtitle = "Kinematics Summary",
+                bodyText = longBody,
+                pageSize = PdfPageSizePreset.LETTER,
+                orientation = PdfOrientation.LANDSCAPE,
+                template = PdfTemplate.CORNELL,
+                minPageCount = 1,
+                imageUris = listOf(Uri.fromFile(imgFile).toString())
+            )
+        ).getOrThrow()
+
+        PDDocument.load(File(uri.path!!)).use { doc ->
+            // Multi-page paginated body + 1 appended image page
+            assertTrue(doc.numberOfPages >= 3)
+            val firstBox = doc.getPage(0).mediaBox
+            assertTrue(firstBox.width > firstBox.height) // Landscape Letter
+            val extracted = PDFTextStripper().getText(doc)
+            assertTrue(extracted.contains("Physics Chapter 1"))
+            assertTrue(extracted.contains("Kinematics Summary"))
+            assertTrue(extracted.contains("Paragraph line 1 "))
+            assertTrue(extracted.contains("Paragraph line 120"))
+        }
+    }
+
+    @Test
+    fun `standard editor saves reordered blank rotated duplicated pages and supports overwrite`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PDFBoxResourceLoader.init(context)
+        val writer = PdfWriter(context, PdfPasswordStore())
+
+        val baseUri = writer.createFormattedPdf(
+            PdfMakerConfig(
+                fileName = "EditableBase.pdf",
+                title = "Original Page",
+                minPageCount = 2
+            )
+        ).getOrThrow()
+
+        // Duplicate page 0, insert a Blank page after it, rotate duplicated page 90 deg, omit original page 1
+        val slots = listOf(
+            EditorPageSlot("p0", PdfPageSource.Original(0), rotationDelta = 0),
+            EditorPageSlot("p1_dup", PdfPageSource.Original(0), rotationDelta = 90),
+            EditorPageSlot("p2_blank", PdfPageSource.Blank(595f, 842f), rotationDelta = 0)
+        )
+        val annotations = listOf(
+            StagedAnnotation.FreeText(
+                id = "t_blank",
+                pageIndex = 2,
+                colorArgb = 0xFF111118,
+                text = "Written on Blank Page",
+                rect = NormRect(0.1f, 0.1f, 0.6f, 0.25f),
+                fontSizePt = 16f
+            )
+        )
+
+        val savedUri = writer.saveEditorDocument(
+            sourceUriString = baseUri.toString(),
+            pages = slots,
+            annotations = annotations,
+            destinationUri = null,
+            outputFileName = "Edited_EditableBase.pdf",
+            overwriteOriginal = true
+        ).getOrThrow()
+
+        assertEquals(baseUri.toString(), savedUri.toString())
+        PDDocument.load(File(baseUri.path!!)).use { doc ->
+            assertEquals(3, doc.numberOfPages)
+            assertEquals(0, doc.getPage(0).rotation)
+            assertEquals(90, doc.getPage(1).rotation)
+            assertEquals(0, doc.getPage(2).rotation)
+            val text = PDFTextStripper().getText(doc)
+            assertTrue(text.contains("Written on Blank Page"))
+        }
+    }
+
+    @Test
+    fun `play policy manifest requests no broad storage or camera permissions`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        @Suppress("DEPRECATION")
+        val requested = context.packageManager
+            .getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions
+            ?.toSet()
+            ?: emptySet()
+
+        val prohibited = listOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            "android.permission.READ_MEDIA_IMAGES",
+            "android.permission.READ_MEDIA_VIDEO",
+            "android.permission.MANAGE_EXTERNAL_STORAGE",
+            Manifest.permission.CAMERA
+        )
+        prohibited.forEach { perm ->
+            assertFalse("Prohibited permission declared: $perm", requested.contains(perm))
+        }
+    }
+
+    @Test
+    fun `bitmap decode utils downsamples oversized image within bounded dimension`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val largeFile = File(context.cacheDir, "oversized_photo.png")
+        val src = Bitmap.createBitmap(2400, 1800, Bitmap.Config.ARGB_8888)
+        largeFile.outputStream().use { src.compress(Bitmap.CompressFormat.PNG, 90, it) }
+        src.recycle()
+
+        val decoded = BitmapDecodeUtils.decodeSampledBitmap(
+            context = context,
+            uri = Uri.fromFile(largeFile),
+            maxDimPx = 640
+        )
+        assertNotNull(decoded)
+        assertTrue(decoded!!.width <= 640)
+        assertTrue(decoded.height <= 640)
+        decoded.recycle()
+    }
+
+    @Test
+    fun `app preferences persist user settings reliably`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = AppPreferences(context)
+        prefs.setUserName("Test Creator")
+        prefs.setOnboardingDone(true)
+        prefs.setBrowseRootUri("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
+
+        assertEquals("Test Creator", prefs.userName.first())
+        assertTrue(prefs.onboardingDone.first())
+        assertEquals(
+            "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
+            prefs.browseRootUri.first()
+        )
     }
 }

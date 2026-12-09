@@ -29,8 +29,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +73,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun SplashScreen(
     onboardingDone: Boolean?,
+    hasPendingExternalUri: Boolean = false,
     onNavigateToHome: () -> Unit,
     onNavigateToOnboarding: () -> Unit
 ) {
@@ -77,14 +82,14 @@ fun SplashScreen(
     var navigated by remember { mutableStateOf(false) }
 
     fun triggerNavigate() {
-        if (navigated || onboardingDone == null) return
+        if (navigated || onboardingDone == null || hasPendingExternalUri) return
         navigated = true
         if (onboardingDone) onNavigateToHome() else onNavigateToOnboarding()
     }
 
-    LaunchedEffect(onboardingDone) {
+    LaunchedEffect(onboardingDone, hasPendingExternalUri) {
         heroVisible = true
-        if (onboardingDone != null) {
+        if (onboardingDone != null && !hasPendingExternalUri) {
             delay(1800L)
             triggerNavigate()
         }
@@ -317,7 +322,9 @@ fun Onboarding2Screen(
 
 @Composable
 fun AllowAccessScreen(
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onAllowAccess: () -> Unit,
+    onPickFilesDirectly: () -> Unit = {},
     onContinue: () -> Unit
 ) {
     Box(
@@ -355,13 +362,13 @@ fun AllowAccessScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(280.dp),
+                    .height(260.dp),
                 contentAlignment = Alignment.Center
             ) {
                 FolderLockIllustration()
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = stringResource(R.string.permission_title),
                 style = SaWLimTextStyles.HeroTitle
@@ -372,7 +379,7 @@ fun AllowAccessScreen(
                 style = SaWLimTextStyles.Body
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -402,7 +409,7 @@ fun AllowAccessScreen(
             }
 
             Spacer(Modifier.weight(1f, fill = true))
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(20.dp))
 
             GradientButton(
                 text = stringResource(R.string.action_allow_access),
@@ -410,7 +417,20 @@ fun AllowAccessScreen(
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "allow_access_button"
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onPickFilesDirectly,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("pick_files_directly_button")
+            ) {
+                Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.action_pick_files_directly))
+            }
+            Spacer(Modifier.height(8.dp))
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -431,8 +451,16 @@ fun AllowAccessScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
         }
+
+        SaWLimSnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
     }
 }
 

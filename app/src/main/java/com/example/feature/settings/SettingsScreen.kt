@@ -32,9 +32,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,9 +68,15 @@ import com.example.ui.components.AppBottomNav
 import com.example.ui.components.AuroraBackground
 import com.example.ui.components.BottomNavTab
 import com.example.ui.components.ConfirmDialog
+import com.example.ui.components.SegmentedControl
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
+import com.example.ui.theme.tactileRaised
+import com.example.util.SafInitialUriHelper
+import com.example.util.safeLaunch
+import com.example.util.safeStartActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -83,7 +89,8 @@ data class SettingsUiState(
     val defaultSort: SortOrder = SortOrder.RECENT,
     val gridMode: Boolean = false,
     val browseRootUri: String? = null,
-    val isScanningFolder: Boolean = false
+    val isScanningFolder: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT
 )
 
 class SettingsViewModel(
@@ -96,18 +103,33 @@ class SettingsViewModel(
     private val isScanning = MutableStateFlow(false)
 
     val uiState: StateFlow<SettingsUiState> = combine(
-        preferences.userName,
-        preferences.defaultSort,
-        preferences.gridMode,
-        preferences.browseRootUri,
-        isScanning
-    ) { name, sort, grid, rootUri, scanning ->
-        SettingsUiState(name, sort, grid, rootUri, scanning)
+        combine(
+            preferences.userName,
+            preferences.defaultSort,
+            preferences.gridMode,
+            preferences.browseRootUri,
+            isScanning
+        ) { name, sort, grid, rootUri, scanning ->
+            SettingsUiState(
+                userName = name,
+                defaultSort = sort,
+                gridMode = grid,
+                browseRootUri = rootUri,
+                isScanningFolder = scanning
+            )
+        },
+        preferences.themeMode
+    ) { partial, theme ->
+        partial.copy(themeMode = theme)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SettingsUiState()
     )
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch { preferences.setThemeMode(mode) }
+    }
 
     fun setUserName(name: String) {
         viewModelScope.launch { preferences.setUserName(name) }
@@ -197,7 +219,7 @@ fun SettingsRoute(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) },
         bottomBar = {
             AppBottomNav(
                 selectedTab = BottomNavTab.SETTINGS,
@@ -230,6 +252,33 @@ fun SettingsRoute(
                     text = stringResource(R.string.settings_subtitle),
                     style = SaWLimTextStyles.Subtitle
                 )
+
+                // Appearance
+                Spacer(Modifier.height(20.dp))
+                SectionLabel(stringResource(R.string.settings_section_appearance))
+                SettingsCard {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_theme_mode),
+                            style = SaWLimTextStyles.CardTitle
+                        )
+                        SegmentedControl(
+                            options = listOf(
+                                stringResource(R.string.theme_light),
+                                stringResource(R.string.theme_dark),
+                                stringResource(R.string.theme_neumorphic)
+                            ),
+                            selectedIndex = AppThemeMode.entries.indexOf(state.themeMode),
+                            onSelect = { idx ->
+                                viewModel.setThemeMode(AppThemeMode.entries[idx])
+                            }
+                        )
+                        Text(
+                            text = stringResource(R.string.home_theme_swipe_hint),
+                            style = SaWLimTextStyles.Caption
+                        )
+                    }
+                }
 
                 // Profile
                 Spacer(Modifier.height(20.dp))
@@ -286,7 +335,19 @@ fun SettingsRoute(
                             if (state.browseRootUri != null) R.string.settings_folder_connected
                             else R.string.settings_folder_not_set
                         ),
-                        onClick = { folderPickerLauncher.launch(null) }
+                        onClick = {
+                            val ok = folderPickerLauncher.safeLaunch(SafInitialUriHelper.defaultDocumentsInitialUri()) {
+                                val fallbackOk = folderPickerLauncher.safeLaunch(null)
+                                if (!fallbackOk) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker))
+                                    }
+                                }
+                            }
+                            if (!ok) {
+                                // Fallback attempted inside onFailure callback
+                            }
+                        }
                     )
                     if (state.browseRootUri != null) {
                         InsetDivider()
@@ -346,13 +407,18 @@ fun SettingsRoute(
                         value = null,
                         onClick = {
                             val pkg = context.packageName
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
-                            }.onFailure {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
-                                    )
+                            val marketOpened = safeStartActivity(
+                                context,
+                                Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+                            )
+                            if (!marketOpened) {
+                                safeStartActivity(
+                                    context,
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
+                                ) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                                    }
                                 }
                             }
                         }
@@ -516,13 +582,10 @@ private fun SectionLabel(text: String) {
 
 @Composable
 private fun SettingsCard(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(SaWLimDimens.CardRadius)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(6.dp, shape, ambientColor = SaWLimColors.ShadowAmbient, spotColor = SaWLimColors.ShadowAmbient)
-            .clip(shape)
-            .background(SaWLimColors.Surface)
+            .tactileRaised(cornerRadius = SaWLimDimens.CardRadius, elevation = 7.dp)
     ) {
         content()
     }

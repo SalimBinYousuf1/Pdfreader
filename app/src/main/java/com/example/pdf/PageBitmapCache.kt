@@ -1,7 +1,6 @@
 package com.example.pdf
 
 import android.graphics.Bitmap
-import android.os.Build
 import android.util.LruCache
 
 class PageBitmapCache {
@@ -12,19 +11,6 @@ class PageBitmapCache {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
         }
-
-        override fun entryRemoved(
-            evicted: Boolean,
-            key: String?,
-            oldValue: Bitmap?,
-            newValue: Bitmap?
-        ) {
-            if (evicted && oldValue != null && oldValue != newValue && !oldValue.isRecycled) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                    oldValue.recycle()
-                }
-            }
-        }
     }
 
     fun get(key: String): Bitmap? = cache.get(key)?.takeIf { !it.isRecycled }
@@ -33,6 +19,13 @@ class PageBitmapCache {
         if (!bitmap.isRecycled) {
             cache.put(key, bitmap)
         }
+    }
+
+    fun evictForUri(uriString: String) {
+        val prefix = "${uriString}_p"
+        cache.snapshot().keys
+            .filter { it.startsWith(prefix) }
+            .forEach { cache.remove(it) }
     }
 
     fun evictAll() {

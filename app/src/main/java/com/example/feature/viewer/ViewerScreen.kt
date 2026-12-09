@@ -61,13 +61,14 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -99,9 +100,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -129,6 +133,7 @@ import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
 import com.example.util.Formatters
+import com.example.util.safeStartActivity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -210,10 +215,13 @@ class ViewerViewModel(
                 is PdfOpenResult.Opened -> {
                     failedPasswordAttempts = 0
                     fileRepository.updatePageCount(uriString, res.pageCount)
+                    val clampedPage = _uiState.value.currentPage.coerceIn(0, (res.pageCount - 1).coerceAtLeast(0))
+                    savedStateHandle[KEY_PAGE] = clampedPage
                     _uiState.update {
                         it.copy(
                             contentState = ViewerContentState.Ready(res.pageSizes),
                             totalPages = res.pageCount,
+                            currentPage = clampedPage,
                             passwordAttemptsLeft = null
                         )
                     }
@@ -251,6 +259,10 @@ class ViewerViewModel(
                 }
             }
         }
+    }
+
+    fun refreshAfterExternalEdit() {
+        openPdf(null)
     }
 
     private fun startPasswordLockout() {
@@ -403,6 +415,19 @@ fun ViewerRoute(
     var showMoreSheet by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var pendingRefreshFromSubEditor by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingRefreshFromSubEditor) {
+                pendingRefreshFromSubEditor = false
+                viewModel.refreshAfterExternalEdit()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(state.showZoomControls, state.zoomScale) {
         if (state.showZoomControls) {
@@ -435,7 +460,15 @@ fun ViewerRoute(
         onShareClick = {
             scope.launch {
                 val intent = viewModel.buildShareIntent()
-                if (intent != null) context.startActivity(intent)
+                if (intent != null) {
+                    safeStartActivity(context, intent) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                        }
+                    }
+                } else {
+                    snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                }
             }
         },
         onMoreBottomClick = { showMoreSheet = true },
@@ -516,6 +549,7 @@ fun ViewerRoute(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable {
                             showMoreSheet = false
+                            pendingRefreshFromSubEditor = true
                             onOpenEdit(viewModel.uriString)
                         }
                     )
@@ -525,6 +559,7 @@ fun ViewerRoute(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable {
                             showMoreSheet = false
+                            pendingRefreshFromSubEditor = true
                             onOpenAnnotate(viewModel.uriString)
                         }
                     )
@@ -604,7 +639,7 @@ fun ViewerScreen(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(
             modifier = Modifier

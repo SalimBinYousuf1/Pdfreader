@@ -34,8 +34,9 @@ class OfficeAndTextProcessor(private val context: Context) {
     suspend fun readTextFile(uriString: String): Result<TextReadResult> = withContext(Dispatchers.IO) {
         try {
             val uri = Uri.parse(uriString)
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: return@withContext Result.failure(IllegalStateException("Cannot open stream"))
+            val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                readBoundedBytes(stream, MAX_TEXT_BYTES)
+            } ?: return@withContext Result.failure(IllegalStateException("Cannot open stream"))
 
             val (decoded, usedFallback) = decodeWithBomAndFallback(bytes)
             val lines = decoded.split("\r\n", "\n", "\r")
@@ -177,6 +178,7 @@ class OfficeAndTextProcessor(private val context: Context) {
     }
 
     private fun renderParagraphsToPdf(paragraphs: List<String>, outFile: File) {
+        PdfBoxInitializer.ensureInitialized(context)
         PDDocument().use { doc ->
             val pdfFont = try {
                 context.resources.openRawResource(com.example.R.font.inter).use { stream ->
@@ -226,6 +228,7 @@ class OfficeAndTextProcessor(private val context: Context) {
     }
 
     private fun renderTableToPdf(rows: List<List<String>>, outFile: File) {
+        PdfBoxInitializer.ensureInitialized(context)
         PDDocument().use { doc ->
             val pdfFont = try {
                 context.resources.openRawResource(com.example.R.font.inter).use { stream ->
@@ -568,7 +571,28 @@ class OfficeAndTextProcessor(private val context: Context) {
     }
 
     private fun ensurePdfName(name: String): String {
-        val trimmed = name.trim().ifEmpty { "Converted.pdf" }
-        return if (trimmed.lowercase().endsWith(".pdf")) trimmed else "$trimmed.pdf"
+        val cleaned = name.trim()
+            .replace(Regex("[/\\\\:*?\"<>|\\u0000-\\u001F]"), "_")
+            .trim('.', ' ')
+            .ifEmpty { "Converted" }
+        return if (cleaned.lowercase().endsWith(".pdf")) cleaned else "$cleaned.pdf"
+    }
+
+    private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteArray {
+        val buffer = ByteArray(8192)
+        val out = java.io.ByteArrayOutputStream()
+        var total = 0
+        while (total < maxBytes) {
+            val toRead = minOf(buffer.size, maxBytes - total)
+            val read = stream.read(buffer, 0, toRead)
+            if (read <= 0) break
+            out.write(buffer, 0, read)
+            total += read
+        }
+        return out.toByteArray()
+    }
+
+    companion object {
+        private const val MAX_TEXT_BYTES = 16 * 1024 * 1024
     }
 }

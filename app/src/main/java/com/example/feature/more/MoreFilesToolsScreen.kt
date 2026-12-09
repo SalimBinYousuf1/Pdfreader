@@ -39,7 +39,9 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,7 @@ import com.example.ui.components.SaWLimSearchBar
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
+import com.example.util.safeLaunch
 import kotlinx.coroutines.launch
 
 @Composable
@@ -79,11 +82,13 @@ fun MoreFilesToolsScreen(
     onSeeAllTools: () -> Unit,
     onSelectTool: (ToolType) -> Unit,
     onPickedCloudFile: (Uri) -> Unit,
-    onSharePickedFile: suspend (Uri) -> Unit,
+    onSharePickedFile: suspend (Uri) -> Boolean,
     onOpenPremium: () -> Unit,
     onSelectBottomTab: (BottomNavTab) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -97,7 +102,12 @@ fun MoreFilesToolsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            scope.launch { onSharePickedFile(uri) }
+            scope.launch {
+                val ok = onSharePickedFile(uri)
+                if (!ok) {
+                    snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                }
+            }
         }
     }
 
@@ -107,6 +117,7 @@ fun MoreFilesToolsScreen(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) },
         bottomBar = {
             AppBottomNav(
                 selectedTab = BottomNavTab.TOOLS,
@@ -307,7 +318,10 @@ fun MoreFilesToolsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    val mimeFilter = arrayOf("application/pdf", "text/plain", DocType.Docx.mimeType, DocType.Xlsx.mimeType)
+                    val mimeFilter = arrayOf("application/pdf", "application/x-pdf", "text/plain", DocType.Docx.mimeType, DocType.Xlsx.mimeType)
+                    val launchPickerError: () -> Unit = {
+                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+                    }
                     if (matches("drive")) {
                         SmallToolTile(
                             label = stringResource(R.string.cloud_drive),
@@ -319,7 +333,7 @@ fun MoreFilesToolsScreen(
                                     modifier = Modifier.size(28.dp)
                                 )
                             },
-                            onClick = { cloudOpenLauncher.launch(mimeFilter) },
+                            onClick = { cloudOpenLauncher.safeLaunch(mimeFilter, launchPickerError) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -334,7 +348,7 @@ fun MoreFilesToolsScreen(
                                     modifier = Modifier.size(28.dp)
                                 )
                             },
-                            onClick = { cloudOpenLauncher.launch(mimeFilter) },
+                            onClick = { cloudOpenLauncher.safeLaunch(mimeFilter, launchPickerError) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -349,7 +363,7 @@ fun MoreFilesToolsScreen(
                                     modifier = Modifier.size(28.dp)
                                 )
                             },
-                            onClick = { cloudOpenLauncher.launch(mimeFilter) },
+                            onClick = { cloudOpenLauncher.safeLaunch(mimeFilter, launchPickerError) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -358,7 +372,7 @@ fun MoreFilesToolsScreen(
                             label = stringResource(R.string.cloud_share),
                             icon = Icons.Outlined.Share,
                             tint = SaWLimColors.TextSecondary,
-                            onClick = { shareOpenLauncher.launch(arrayOf("*/*")) },
+                            onClick = { shareOpenLauncher.safeLaunch(arrayOf("*/*"), launchPickerError) },
                             modifier = Modifier.weight(1f)
                         )
                     }

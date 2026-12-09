@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean monochrome PDF document silhouette within the 66dp adaptive safe zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,27 C33.79,27 32,28.79 32,31 L32,77 C32,79.21 33.79,81 36,81 L72,81 C74.21,81 76,79.21 76,77 L76,43 L60,27 Z M58,31.5 L71.5,45 L58,45 Z M41,54 L67,54 L67,58 L41,58 Z M41,62 L67,62 L67,66 L41,66 Z M41,70 L57,70 L57,74 L41,74 Z" />
+</vector>

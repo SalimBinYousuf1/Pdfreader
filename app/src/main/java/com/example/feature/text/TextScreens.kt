@@ -48,9 +48,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -91,10 +91,17 @@ import com.example.ui.components.PdfIconTile
 import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.SaWLimKebabMenu
 import com.example.ui.components.TextDocsIllustration
+import androidx.compose.foundation.border
+import androidx.compose.ui.unit.sp
+import com.example.ui.components.MarkdownRichText
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
+import com.example.ui.theme.tactileRaised
 import com.example.util.Formatters
+import com.example.util.MarkdownEngine
+import com.example.util.safeLaunch
+import com.example.util.safeStartActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -107,6 +114,8 @@ fun TextFilesRoute(
     onPickedFile: (Uri) -> Unit,
     onNavigateToMoreTools: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val picker = rememberLauncherForActivityResult(
@@ -117,18 +126,25 @@ fun TextFilesRoute(
         }
     }
 
+    val launchSafe: (Array<String>) -> Unit = { mimes ->
+        picker.safeLaunch(mimes) {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+        }
+    }
+
     TextFilesScreen(
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onMoreTools = onNavigateToMoreTools,
-        onSelectDocx = { picker.launch(arrayOf(DocType.Docx.mimeType)) },
-        onSelectTxt = { picker.launch(arrayOf("text/plain")) },
-        onSelectXlsx = { picker.launch(arrayOf(DocType.Xlsx.mimeType)) },
-        onSelectPptx = { picker.launch(arrayOf(DocType.Pptx.mimeType)) },
+        onSelectDocx = { launchSafe(arrayOf(DocType.Docx.mimeType)) },
+        onSelectTxt = { launchSafe(arrayOf("text/plain")) },
+        onSelectXlsx = { launchSafe(arrayOf(DocType.Xlsx.mimeType)) },
+        onSelectPptx = { launchSafe(arrayOf(DocType.Pptx.mimeType)) },
         onSelectOther = {
-            picker.launch(
+            launchSafe(
                 arrayOf(
                     "application/pdf",
+                    "application/x-pdf",
                     "application/epub+zip",
                     "text/plain",
                     "*/*"
@@ -136,9 +152,10 @@ fun TextFilesRoute(
             )
         },
         onOpenFile = {
-            picker.launch(
+            launchSafe(
                 arrayOf(
                     DocType.Pdf.mimeType,
+                    "application/x-pdf",
                     DocType.Txt.mimeType,
                     DocType.Docx.mimeType,
                     DocType.Xlsx.mimeType,
@@ -166,7 +183,7 @@ fun TextFilesScreen(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -518,7 +535,9 @@ fun TextViewerRoute(
             if (state.canWriteInPlace) {
                 showSaveChoiceDialog = true
             } else {
-                saveAsLauncher.launch(state.file?.name ?: "Notes.txt")
+                saveAsLauncher.safeLaunch(state.file?.name ?: "Notes.txt") {
+                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+                }
             }
         },
         onSelectAllCopy = {
@@ -529,13 +548,23 @@ fun TextViewerRoute(
         onShareClick = {
             scope.launch {
                 val intent = viewModel.buildShareIntent()
-                if (intent != null) context.startActivity(intent)
+                if (intent != null) {
+                    safeStartActivity(context, intent) {
+                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app)) }
+                    }
+                } else {
+                    snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                }
             }
         },
         onMoreClick = { showMoreMenu = true },
         moreExpanded = showMoreMenu,
         onDismissMore = { showMoreMenu = false },
-        onSaveAsCopyClick = { saveAsLauncher.launch(state.file?.name ?: "Notes.txt") },
+        onSaveAsCopyClick = {
+            saveAsLauncher.safeLaunch(state.file?.name ?: "Notes.txt") {
+                scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+            }
+        },
         onRenameClick = { showRenameDialog = true },
         onInfoClick = { showInfoDialog = true }
     )
@@ -567,7 +596,9 @@ fun TextViewerRoute(
                 TextButton(
                     onClick = {
                         showSaveChoiceDialog = false
-                        saveAsLauncher.launch(state.file?.name ?: "Notes.txt")
+                        saveAsLauncher.safeLaunch(state.file?.name ?: "Notes.txt") {
+                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+                        }
                     }
                 ) {
                     Text(stringResource(R.string.text_save_as_copy), style = SaWLimTextStyles.Body)
@@ -626,7 +657,7 @@ fun TextViewerScreen(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -755,47 +786,103 @@ fun TextViewerScreen(
                 }
 
                 // Content Card
+                var renderMarkdown by remember(state.file?.uri, pageText) {
+                    mutableStateOf(
+                        state.file?.name?.endsWith(".md", ignoreCase = true) == true ||
+                            MarkdownEngine.hasMarkdownSyntax(pageText)
+                    )
+                }
                 val cardShape = RoundedCornerShape(SaWLimDimens.CardRadius)
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = SaWLimDimens.ScreenHorizontalPadding, vertical = 10.dp)
-                        .shadow(6.dp, cardShape, ambientColor = SaWLimColors.ShadowAmbient, spotColor = SaWLimColors.ShadowAmbient)
-                        .clip(cardShape)
-                        .background(SaWLimColors.Surface)
-                        .padding(24.dp)
+                        .tactileRaised(cornerRadius = SaWLimDimens.CardRadius, elevation = 8.dp)
+                        .border(1.dp, SaWLimColors.Divider, cardShape)
+                        .padding(20.dp)
                 ) {
-                    when {
-                        state.isLoading -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = SaWLimColors.GradientEnd, modifier = Modifier.size(32.dp))
-                            }
-                        }
-                        state.error -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(stringResource(R.string.error_corrupted_title), style = SaWLimTextStyles.Body)
-                            }
-                        }
-                        state.isEditing -> {
-                            BasicTextField(
-                                value = state.editableText,
-                                onValueChange = onEditChange,
-                                textStyle = SaWLimTextStyles.MonoBody,
+                    if (!state.isEditing && !state.isLoading && !state.error) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                            )
-                        }
-                        else -> {
-                            SelectionContainer {
+                                    .tactileRaised(
+                                        cornerRadius = 10.dp,
+                                        pressed = renderMarkdown,
+                                        elevation = 3.dp,
+                                        backgroundColor = if (renderMarkdown) SaWLimColors.PromoBannerStart else SaWLimColors.Background
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (renderMarkdown) SaWLimColors.GradientEnd else SaWLimColors.Divider,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { renderMarkdown = !renderMarkdown }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
                                 Text(
-                                    text = pageText,
-                                    style = SaWLimTextStyles.MonoBody,
+                                    text = stringResource(if (renderMarkdown) R.string.markdown_raw_toggle else R.string.markdown_preview_toggle),
+                                    style = SaWLimTextStyles.Caption.copy(
+                                        color = if (renderMarkdown) SaWLimColors.GradientEnd else SaWLimColors.TextSecondary,
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        when {
+                            state.isLoading -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = SaWLimColors.GradientEnd, modifier = Modifier.size(32.dp))
+                                }
+                            }
+                            state.error -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(stringResource(R.string.error_corrupted_title), style = SaWLimTextStyles.Body)
+                                }
+                            }
+                            state.isEditing -> {
+                                BasicTextField(
+                                    value = state.editableText,
+                                    onValueChange = onEditChange,
+                                    textStyle = SaWLimTextStyles.MonoBody,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(rememberScrollState())
                                 )
+                            }
+                            else -> {
+                                SelectionContainer {
+                                    if (renderMarkdown) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(rememberScrollState())
+                                        ) {
+                                            MarkdownRichText(
+                                                source = pageText,
+                                                color = SaWLimColors.TextPrimary,
+                                                fontSize = 14.5.sp,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = pageText,
+                                            style = SaWLimTextStyles.MonoBody,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(rememberScrollState())
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

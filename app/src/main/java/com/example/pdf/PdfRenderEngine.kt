@@ -106,6 +106,7 @@ class PdfRenderEngine(
     ): PdfOpenResult {
         var tempFile: File? = null
         return try {
+            PdfBoxInitializer.ensureInitialized(context)
             val loaded = context.contentResolver.openInputStream(uri)?.use { stream ->
                 PDDocument.load(stream, password)
             } ?: return PdfOpenResult.Failed(AppError.NotFound)
@@ -141,6 +142,7 @@ class PdfRenderEngine(
 
     private fun checkIfEncrypted(uri: Uri): Boolean {
         return try {
+            PdfBoxInitializer.ensureInitialized(context)
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 PDDocument.load(stream).use { false }
             } ?: false
@@ -234,7 +236,6 @@ class PdfRenderEngine(
     override fun close() {
         renderExecutor.execute {
             closeInternal()
-            bitmapCache.evictAll()
         }
         renderExecutor.shutdown()
     }

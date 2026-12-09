@@ -1,9 +1,6 @@
 package com.example.ui.components
 
 import android.content.Context
-import android.graphics.BlurMaskFilter
-import android.graphics.Paint as AndroidPaint
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -22,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -35,6 +33,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,9 +41,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
@@ -65,6 +67,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -76,7 +80,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -87,9 +90,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -108,10 +108,14 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.DocType
 import com.example.domain.model.FileItem
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.LocalAppThemeMode
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
 import com.example.ui.theme.SaWLimTheme
+import com.example.ui.theme.tactileInset
+import com.example.ui.theme.tactileRaised
 import com.example.util.Formatters
 
 @Composable
@@ -143,12 +147,14 @@ fun GradientButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val animationsEnabled = rememberAnimationsEnabled()
+    val isNeu = LocalAppThemeMode.current == AppThemeMode.SOFT_NEUMORPHIC
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && animationsEnabled) 0.97f else 1f,
+        targetValue = if (isPressed && enabled && animationsEnabled) 0.98f else 1f,
         animationSpec = tween(durationMillis = 120),
         label = "gradient_btn_scale"
     )
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(if (isNeu) 16.dp else 28.dp)
+    val labelColor = if (isNeu) SaWLimColors.GradientEnd else Color.White
 
     Box(
         modifier = modifier
@@ -156,17 +162,28 @@ fun GradientButton(
             .scale(scale)
             .height(SaWLimDimens.PrimaryButtonHeight)
             .alpha(if (enabled) 1f else 0.4f)
-            .shadow(
-                elevation = 10.dp,
-                shape = shape,
-                ambientColor = SaWLimColors.ShadowCoral,
-                spotColor = SaWLimColors.ShadowCoral
+            .then(
+                if (isNeu) {
+                    Modifier.tactileRaised(
+                        cornerRadius = 16.dp,
+                        pressed = isPressed && enabled,
+                        elevation = 8.dp
+                    )
+                } else {
+                    Modifier
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = shape,
+                            ambientColor = SaWLimColors.ShadowCoral,
+                            spotColor = SaWLimColors.ShadowCoral
+                        )
+                        .clip(shape)
+                        .background(SaWLimColors.PrimaryGradient)
+                }
             )
-            .clip(shape)
-            .background(SaWLimColors.PrimaryGradient)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(color = Color.White),
+                indication = ripple(color = if (isNeu) SaWLimColors.GradientEnd else Color.White),
                 enabled = enabled,
                 onClick = onClick
             ),
@@ -181,14 +198,14 @@ fun GradientButton(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = labelColor,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(10.dp))
             }
             Text(
                 text = text,
-                style = SaWLimTextStyles.ButtonLabel,
+                style = SaWLimTextStyles.ButtonLabel.copy(color = labelColor),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -197,7 +214,7 @@ fun GradientButton(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = labelColor,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -299,7 +316,8 @@ fun FileRow(
     customSubtitle: String? = null
 ) {
     val context = LocalContext.current
-    val shape = RoundedCornerShape(SaWLimDimens.CardRadius)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val metadataText = customSubtitle ?: Formatters.formatFileMetadata(
         context = context,
         sizeBytes = file.sizeBytes,
@@ -310,15 +328,16 @@ fun FileRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = minHeight)
-            .shadow(
-                elevation = 6.dp,
-                shape = shape,
-                ambientColor = SaWLimColors.ShadowAmbient,
-                spotColor = SaWLimColors.ShadowAmbient
+            .tactileRaised(
+                cornerRadius = SaWLimDimens.CardRadius,
+                pressed = isPressed,
+                elevation = 7.dp
             )
-            .clip(shape)
-            .background(SaWLimColors.Surface)
-            .clickable(onClick = onOpen)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onOpen
+            )
             .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
     ) {
         Row(
@@ -405,26 +424,16 @@ fun ToolTile(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val animationsEnabled = rememberAnimationsEnabled()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && animationsEnabled) 0.97f else 1f,
-        animationSpec = tween(120),
-        label = "tool_tile_scale"
-    )
-    val shape = RoundedCornerShape(SaWLimDimens.ToolTileRadius)
+    val isNeu = LocalAppThemeMode.current == AppThemeMode.SOFT_NEUMORPHIC
 
     Box(
         modifier = modifier
-            .scale(scale)
             .defaultMinSize(minHeight = 148.dp)
-            .shadow(
-                elevation = 6.dp,
-                shape = shape,
-                ambientColor = SaWLimColors.ShadowAmbient,
-                spotColor = SaWLimColors.ShadowAmbient
+            .tactileRaised(
+                cornerRadius = SaWLimDimens.ToolTileRadius,
+                pressed = isPressed,
+                elevation = 7.dp
             )
-            .clip(shape)
-            .background(SaWLimColors.Surface)
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(),
@@ -440,8 +449,15 @@ fun ToolTile(
             Box(
                 modifier = Modifier
                     .size(52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.14f)),
+                    .then(
+                        if (isNeu) {
+                            Modifier.tactileInset(cornerRadius = 14.dp, depth = 4.dp)
+                        } else {
+                            Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(accent.copy(alpha = 0.14f))
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -478,31 +494,41 @@ fun SaWLimFilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(50)
+    val isNeu = LocalAppThemeMode.current == AppThemeMode.SOFT_NEUMORPHIC
     val textColor by animateColorAsState(
-        targetValue = if (selected) Color.White else SaWLimColors.TextPrimary,
+        targetValue = when {
+            selected && !isNeu -> Color.White
+            selected && isNeu -> SaWLimColors.GradientEnd
+            else -> SaWLimColors.TextPrimary
+        },
         animationSpec = tween(200),
         label = "chip_text_color"
     )
-    val bgModifier = if (selected) {
-        Modifier.background(SaWLimColors.PrimaryGradient)
-    } else {
-        Modifier.background(SaWLimColors.SearchFill)
-    }
 
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .wrapHeightCenter(SaWLimDimens.FilterChipHeight)
-            .clip(shape)
-            .then(bgModifier)
+            .then(
+                when {
+                    isNeu && selected -> Modifier.tactileInset(cornerRadius = 24.dp, depth = 4.dp)
+                    isNeu -> Modifier.tactileRaised(cornerRadius = 24.dp, elevation = 5.dp)
+                    selected -> Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(SaWLimColors.PrimaryGradient)
+                    else -> Modifier.tactileInset(cornerRadius = 24.dp, depth = 3.dp)
+                }
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = SaWLimTextStyles.ChipLabel.copy(color = textColor),
+            style = SaWLimTextStyles.ChipLabel.copy(
+                color = textColor,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
             maxLines = 1
         )
     }
@@ -519,13 +545,11 @@ fun SaWLimSearchBar(
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null
 ) {
-    val shape = RoundedCornerShape(SaWLimDimens.SearchBarRadius)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(SaWLimDimens.SearchBarHeight)
-            .clip(shape)
-            .background(SaWLimColors.SearchFill)
+            .tactileInset(cornerRadius = SaWLimDimens.SearchBarRadius, depth = 5.dp)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -585,13 +609,15 @@ fun CircleIconButton(
     tint: Color = SaWLimColors.TextPrimary,
     enabled: Boolean = true
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .alpha(if (enabled) 1f else 0.35f)
             .clickable(
                 enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = ripple(bounded = false, radius = 24.dp),
                 onClick = onClick
             ),
@@ -600,14 +626,11 @@ fun CircleIconButton(
         Box(
             modifier = Modifier
                 .size(size)
-                .shadow(
-                    elevation = 6.dp,
-                    shape = CircleShape,
-                    ambientColor = SaWLimColors.ShadowAmbient,
-                    spotColor = SaWLimColors.ShadowAmbient
-                )
-                .clip(CircleShape)
-                .background(SaWLimColors.Surface),
+                .tactileRaised(
+                    cornerRadius = size / 2f,
+                    pressed = isPressed && enabled,
+                    elevation = 6.dp
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -629,19 +652,11 @@ fun ColorDotPicker(
     penActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(SaWLimDimens.PalettePillHeight)
-            .shadow(
-                elevation = 8.dp,
-                shape = shape,
-                ambientColor = SaWLimColors.ShadowAmbient,
-                spotColor = SaWLimColors.ShadowAmbient
-            )
-            .clip(shape)
-            .background(SaWLimColors.Surface)
+            .tactileRaised(cornerRadius = 26.dp, elevation = 8.dp)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -695,44 +710,27 @@ fun ColorDotPicker(
 @Composable
 fun StickyNoteBubble(
     text: String,
-    modifier: Modifier = Modifier,
-    rotation: Float = 3f
+    modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(SaWLimDimens.StickyNoteRadius)
-    Box(
+    val shape = RoundedCornerShape(6.dp)
+    Column(
         modifier = modifier
-            .rotate(rotation)
-            .shadow(
-                elevation = 6.dp,
-                shape = shape,
-                ambientColor = SaWLimColors.ShadowAmbient,
-                spotColor = SaWLimColors.ShadowAmbient
-            )
+            .shadow(4.dp, shape, ambientColor = SaWLimColors.ShadowAmbient, spotColor = SaWLimColors.ShadowAmbient)
             .clip(shape)
-            .background(SaWLimColors.StickyYellow)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .background(Color(0xFFFEF3C7))
+            .border(1.dp, Color(0xFFD97706).copy(alpha = 0.5f), shape)
     ) {
-        Column {
-            Text(
-                text = text,
-                style = SaWLimTextStyles.StickyNoteText
-            )
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth(0.95f)
-                    .height(6.dp)
-            ) {
-                val p = Path().apply {
-                    moveTo(0f, size.height * 0.7f)
-                    quadraticTo(size.width * 0.5f, 0f, size.width, size.height * 0.6f)
-                }
-                drawPath(
-                    path = p,
-                    color = SaWLimColors.PdfRed,
-                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(Color(0xFFD97706))
+        )
+        Text(
+            text = text,
+            style = SaWLimTextStyles.StickyNoteText,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+        )
     }
 }
 
@@ -764,20 +762,25 @@ fun SegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(50)
+    val isNeu = LocalAppThemeMode.current == AppThemeMode.SOFT_NEUMORPHIC
+    val innerRadius = if (isNeu) 14.dp else 20.dp
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
-            .clip(shape)
-            .background(SaWLimColors.SearchFill)
+            .tactileInset(cornerRadius = if (isNeu) 16.dp else 24.dp, depth = 5.dp)
             .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         options.forEachIndexed { idx, label ->
             val selected = idx == selectedIndex
             val textColor by animateColorAsState(
-                targetValue = if (selected) Color.White else SaWLimColors.TextSecondary,
+                targetValue = when {
+                    selected && isNeu -> SaWLimColors.GradientEnd
+                    selected -> Color.White
+                    else -> SaWLimColors.TextSecondary
+                },
                 animationSpec = tween(200),
                 label = "seg_color"
             )
@@ -785,18 +788,26 @@ fun SegmentedControl(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(shape)
                     .then(
-                        if (selected) Modifier.background(SaWLimColors.PrimaryGradient)
-                        else Modifier
+                        when {
+                            selected && isNeu -> Modifier.tactileRaised(cornerRadius = innerRadius, elevation = 4.dp)
+                            selected -> Modifier
+                                .clip(RoundedCornerShape(innerRadius))
+                                .background(SaWLimColors.PrimaryGradient)
+                            else -> Modifier.clip(RoundedCornerShape(innerRadius))
+                        }
                     )
                     .clickable { onSelect(idx) },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    style = SaWLimTextStyles.ChipLabel.copy(color = textColor),
-                    maxLines = 1
+                    style = SaWLimTextStyles.ChipLabel.copy(
+                        color = textColor,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -837,49 +848,38 @@ fun AuroraBackground(
     modifier: Modifier = Modifier,
     heightFraction: Float = 0.42f
 ) {
+    if (LocalAppThemeMode.current == AppThemeMode.SOFT_NEUMORPHIC) {
+        Box(modifier = modifier.fillMaxSize().background(SaWLimColors.Background))
+        return
+    }
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height * heightFraction
-        // Soft top-left/top-right warm pink-coral aurora wash
-        drawIntoCanvas { canvas ->
-            val paint = AndroidPaint().apply {
-                isAntiAlias = true
-                color = SaWLimColors.AuroraPink.copy(alpha = 0.55f).toArgb()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    maskFilter = BlurMaskFilter(110f, BlurMaskFilter.Blur.NORMAL)
-                }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                canvas.nativeCanvas.drawCircle(w * 0.22f, h * 0.25f, w * 0.45f, paint)
-                paint.color = SaWLimColors.AuroraCoral.copy(alpha = 0.35f).toArgb()
-                canvas.nativeCanvas.drawCircle(w * 0.85f, h * 0.18f, w * 0.40f, paint)
-            } else {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            SaWLimColors.AuroraPink.copy(alpha = 0.55f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.22f, h * 0.25f),
-                        radius = w * 0.65f
-                    ),
-                    center = Offset(w * 0.22f, h * 0.25f),
-                    radius = w * 0.65f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            SaWLimColors.AuroraCoral.copy(alpha = 0.38f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.85f, h * 0.18f),
-                        radius = w * 0.55f
-                    ),
-                    center = Offset(w * 0.85f, h * 0.18f),
-                    radius = w * 0.55f
-                )
-            }
-        }
+        if (w <= 0f || h <= 0f) return@Canvas
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    SaWLimColors.AuroraPink.copy(alpha = 0.55f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.22f, h * 0.25f),
+                radius = w * 0.65f
+            ),
+            center = Offset(w * 0.22f, h * 0.25f),
+            radius = w * 0.65f
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    SaWLimColors.AuroraCoral.copy(alpha = 0.38f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.85f, h * 0.18f),
+                radius = w * 0.55f
+            ),
+            center = Offset(w * 0.85f, h * 0.18f),
+            radius = w * 0.55f
+        )
     }
 }
 
@@ -1068,6 +1068,141 @@ fun ConfirmDialog(
             }
         }
     )
+}
+
+@Composable
+fun SaWLimSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier
+) {
+    val isNeu = LocalAppThemeMode.current == AppThemeMode.SOFT_NEUMORPHIC
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier
+    ) { data ->
+        val msgLower = data.visuals.message.lowercase()
+        val isError = msgLower.contains("fail") ||
+            msgLower.contains("error") ||
+            msgLower.contains("cannot") ||
+            msgLower.contains("unable") ||
+            msgLower.contains("invalid") ||
+            msgLower.contains("not found") ||
+            msgLower.contains("no file") ||
+            msgLower.contains("no compatible")
+        val isSuccess = !isError && (
+            msgLower.contains("saved") ||
+                msgLower.contains("copied") ||
+                msgLower.contains("added") ||
+                msgLower.contains("indexed") ||
+                msgLower.contains("created") ||
+                msgLower.contains("highlighted") ||
+                msgLower.contains("redacted") ||
+                msgLower.contains("complete") ||
+                msgLower.contains("updated")
+            )
+
+        val statusIcon = when {
+            isError -> Icons.Outlined.ErrorOutline
+            isSuccess -> Icons.Outlined.CheckCircle
+            else -> Icons.Outlined.Info
+        }
+        val statusColor = when {
+            isError -> SaWLimColors.PdfRed
+            isSuccess -> SaWLimColors.XlsxGreen
+            else -> SaWLimColors.GradientEnd
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .height(IntrinsicSize.Min)
+                    .tactileRaised(
+                        cornerRadius = 16.dp,
+                        elevation = if (isNeu) 10.dp else 12.dp
+                    )
+                    .border(1.dp, SaWLimColors.Divider, RoundedCornerShape(16.dp))
+                    .testTag("sawlim_snackbar"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .fillMaxHeight()
+                        .background(
+                            brush = if (isError) {
+                                Brush.verticalGradient(listOf(SaWLimColors.PdfRed, SaWLimColors.PdfRedDark))
+                            } else {
+                                SaWLimColors.PrimaryGradient
+                            }
+                        )
+                )
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .tactileInset(cornerRadius = 10.dp, depth = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = statusIcon,
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = data.visuals.message,
+                    style = SaWLimTextStyles.Body.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SaWLimColors.TextPrimary
+                    ),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 13.dp)
+                )
+                data.visuals.actionLabel?.let { actionText ->
+                    TextButton(
+                        onClick = { data.performAction() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = actionText,
+                            style = SaWLimTextStyles.ActionLink.copy(
+                                color = SaWLimColors.GradientEnd,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+                }
+                if (data.visuals.withDismissAction) {
+                    IconButton(
+                        onClick = { data.dismiss() },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cd_close),
+                            tint = SaWLimColors.TextSecondary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(12.dp))
+                }
+            }
+        }
+    }
 }
 
 enum class BottomNavTab(val labelRes: Int) {

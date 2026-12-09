@@ -9,7 +9,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.navigation.SaWLimNavHost
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.SaWLimTheme
 
 class MainActivity : ComponentActivity() {
@@ -19,11 +21,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIncomingIntent(intent)
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
 
         val container = (application as SaWLimApp).container
         setContent {
-            SaWLimTheme {
+            val themeMode by container.preferences.themeMode
+                .collectAsStateWithLifecycle(initialValue = AppThemeMode.LIGHT)
+            SaWLimTheme(themeMode = themeMode) {
                 SaWLimNavHost(
                     container = container,
                     externalOpenUri = externalOpenUri,
@@ -35,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 

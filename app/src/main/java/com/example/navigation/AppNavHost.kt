@@ -1,6 +1,7 @@
 package com.example.navigation
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -9,9 +10,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,6 +25,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.AppContainer
+import com.example.R
 import com.example.domain.model.DocType
 import com.example.domain.model.FileItem
 import com.example.domain.model.ToolType
@@ -35,6 +39,8 @@ import com.example.feature.files.FilesRoute
 import com.example.feature.files.FilesViewModel
 import com.example.feature.home.HomeRoute
 import com.example.feature.home.HomeViewModel
+import com.example.feature.maker.PdfMakerRoute
+import com.example.feature.maker.PdfMakerViewModel
 import com.example.feature.more.MoreFilesToolsScreen
 import com.example.feature.onboarding.AllSetScreen
 import com.example.feature.onboarding.AllowAccessScreen
@@ -54,6 +60,9 @@ import com.example.feature.viewer.ViewerRoute
 import com.example.feature.viewer.ViewerViewModel
 import com.example.ui.components.BottomNavTab
 import com.example.ui.components.rememberAnimationsEnabled
+import com.example.util.SafInitialUriHelper
+import com.example.util.safeLaunch
+import com.example.util.safeStartActivity
 import kotlinx.coroutines.launch
 
 @Composable
@@ -77,31 +86,51 @@ fun SaWLimNavHost(
         }
     }
 
-    fun openFileItem(item: FileItem) {
+    val allowAccessSnackbarState = remember { SnackbarHostState() }
+
+    fun openFileItem(item: FileItem, popSplashToHome: Boolean = false) {
         val encoded = Uri.encode(item.uri)
-        when (item.type) {
-            DocType.Txt -> navController.navigate(AppRoute.TextViewer(encoded, isDocx = false, isPptx = false))
-            DocType.Docx -> navController.navigate(AppRoute.TextViewer(encoded, isDocx = true, isPptx = false))
-            DocType.Pptx -> navController.navigate(AppRoute.TextViewer(encoded, isDocx = false, isPptx = true))
-            DocType.Xlsx -> navController.navigate(AppRoute.ToolFlow(ToolType.EXCEL_TO_PDF, preselectedEncodedUri = encoded))
-            else -> navController.navigate(AppRoute.Viewer(encoded))
+        val dest: AppRoute = when (item.type) {
+            DocType.Txt -> AppRoute.TextViewer(encoded, isDocx = false, isPptx = false)
+            DocType.Docx -> AppRoute.TextViewer(encoded, isDocx = true, isPptx = false)
+            DocType.Pptx -> AppRoute.TextViewer(encoded, isDocx = false, isPptx = true)
+            DocType.Xlsx -> AppRoute.ToolFlow(ToolType.EXCEL_TO_PDF, preselectedEncodedUri = encoded)
+            else -> AppRoute.Viewer(encoded)
+        }
+        if (popSplashToHome) {
+            navController.navigate(AppRoute.Home) {
+                popUpTo(AppRoute.Splash) { inclusive = true }
+                launchSingleTop = true
+            }
+            navController.navigate(dest)
+        } else {
+            navController.navigate(dest)
         }
     }
 
-    fun openUriDirectly(uri: Uri) {
+    fun openUriDirectly(uri: Uri, popSplashToHome: Boolean = false) {
         scope.launch {
             val item = container.fileRepository.importUri(uri, markOpened = true)
             if (item != null) {
-                openFileItem(item)
+                openFileItem(item, popSplashToHome = popSplashToHome)
             } else {
-                navController.navigate(AppRoute.Viewer(Uri.encode(uri.toString())))
+                val viewerDest = AppRoute.Viewer(Uri.encode(uri.toString()))
+                if (popSplashToHome) {
+                    navController.navigate(AppRoute.Home) {
+                        popUpTo(AppRoute.Splash) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+                navController.navigate(viewerDest)
             }
         }
     }
 
     LaunchedEffect(externalOpenUri) {
         if (externalOpenUri != null) {
-            openUriDirectly(externalOpenUri)
+            val onSplash = navController.currentBackStackEntry?.destination?.route
+                ?.contains("Splash") == true
+            openUriDirectly(externalOpenUri, popSplashToHome = onSplash)
             onConsumedExternalUri()
         }
     }
@@ -110,6 +139,23 @@ fun SaWLimNavHost(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) openUriDirectly(uri)
+    }
+
+    val onboardingMultiFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                uris.forEach { uri ->
+                    runCatching { container.fileRepository.importUri(uri, markOpened = false) }
+                }
+                navController.navigate(AppRoute.AllSet)
+            }
+        } else {
+            scope.launch {
+                allowAccessSnackbarState.showSnackbar(context.getString(R.string.access_cancelled_hint))
+            }
+        }
     }
 
     val treeAccessLauncher = rememberLauncherForActivityResult(
@@ -121,8 +167,12 @@ fun SaWLimNavHost(
                 container.preferences.setBrowseRootUri(treeUri.toString())
                 container.fileRepository.syncBrowseFolder(treeUri)
             }
+            navController.navigate(AppRoute.AllSet)
+        } else {
+            scope.launch {
+                allowAccessSnackbarState.showSnackbar(context.getString(R.string.access_cancelled_hint))
+            }
         }
-        navController.navigate(AppRoute.AllSet)
     }
 
     fun navigateBottomTab(tab: BottomNavTab) {
@@ -181,6 +231,7 @@ fun SaWLimNavHost(
         composable<AppRoute.Splash> {
             SplashScreen(
                 onboardingDone = onboardingDone,
+                hasPendingExternalUri = externalOpenUri != null,
                 onNavigateToHome = {
                     navController.navigate(AppRoute.Home) {
                         popUpTo(AppRoute.Splash) { inclusive = true }
@@ -210,7 +261,42 @@ fun SaWLimNavHost(
 
         composable<AppRoute.AllowAccess> {
             AllowAccessScreen(
-                onAllowAccess = { treeAccessLauncher.launch(null) },
+                snackbarHostState = allowAccessSnackbarState,
+                onAllowAccess = {
+                    val initialUri = SafInitialUriHelper.defaultDocumentsInitialUri()
+                    val launchedWithInitial = if (initialUri != null) {
+                        treeAccessLauncher.safeLaunch(initialUri)
+                    } else {
+                        false
+                    }
+                    if (!launchedWithInitial) {
+                        treeAccessLauncher.safeLaunch(null) {
+                            scope.launch {
+                                allowAccessSnackbarState.showSnackbar(
+                                    context.getString(R.string.error_no_file_picker)
+                                )
+                            }
+                        }
+                    }
+                },
+                onPickFilesDirectly = {
+                    onboardingMultiFilesLauncher.safeLaunch(
+                        arrayOf(
+                            DocType.Pdf.mimeType,
+                            "application/x-pdf",
+                            DocType.Txt.mimeType,
+                            DocType.Docx.mimeType,
+                            DocType.Xlsx.mimeType,
+                            DocType.Pptx.mimeType
+                        )
+                    ) {
+                        scope.launch {
+                            allowAccessSnackbarState.showSnackbar(
+                                context.getString(R.string.error_no_file_picker)
+                            )
+                        }
+                    }
+                },
                 onContinue = { navController.navigate(AppRoute.AllSet) }
             )
         }
@@ -221,7 +307,8 @@ fun SaWLimNavHost(
                     scope.launch {
                         container.preferences.setOnboardingDone(true)
                         navController.navigate(AppRoute.Home) {
-                            popUpTo(0) { inclusive = true }
+                            popUpTo(navController.graph.id) { inclusive = true }
+                            launchSingleTop = true
                         }
                     }
                 }
@@ -232,7 +319,7 @@ fun SaWLimNavHost(
             val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(container))
             HomeRoute(
                 viewModel = vm,
-                onOpenFile = ::openFileItem,
+                onOpenFile = { file -> openFileItem(file) },
                 onNavigateToFiles = { focusSearch ->
                     navController.navigate(AppRoute.Files(focusSearch = focusSearch)) {
                         popUpTo(AppRoute.Home) { saveState = true }
@@ -243,15 +330,18 @@ fun SaWLimNavHost(
                 onNavigateToTextDocs = { navController.navigate(AppRoute.TextFiles) },
                 onNavigateToMoreTools = { navController.navigate(AppRoute.MoreFilesTools) },
                 onOpenDevicePicker = {
-                    devicePickerLauncher.launch(
+                    devicePickerLauncher.safeLaunch(
                         arrayOf(
                             DocType.Pdf.mimeType,
+                            "application/x-pdf",
                             DocType.Txt.mimeType,
                             DocType.Docx.mimeType,
                             DocType.Xlsx.mimeType,
                             DocType.Pptx.mimeType
                         )
-                    )
+                    ) {
+                        Toast.makeText(context, R.string.error_no_file_picker, Toast.LENGTH_SHORT).show()
+                    }
                 },
                 onSelectBottomTab = ::navigateBottomTab
             )
@@ -263,7 +353,8 @@ fun SaWLimNavHost(
             FilesRoute(
                 viewModel = vm,
                 focusSearch = route.focusSearch,
-                onOpenFile = ::openFileItem,
+                onOpenFile = { file -> openFileItem(file) },
+                onOpenPdfMaker = { navController.navigate(AppRoute.PdfMaker) },
                 onSelectBottomTab = ::navigateBottomTab
             )
         }
@@ -275,6 +366,7 @@ fun SaWLimNavHost(
                         navigateBottomTab(BottomNavTab.HOME)
                     }
                 },
+                onOpenPdfMaker = { navController.navigate(AppRoute.PdfMaker) },
                 onSelectTool = { tool -> navController.navigate(AppRoute.ToolFlow(tool)) },
                 onSelectBottomTab = ::navigateBottomTab
             )
@@ -341,7 +433,7 @@ fun SaWLimNavHost(
         composable<AppRoute.TextFiles> {
             TextFilesRoute(
                 onBack = { navController.popBackStack() },
-                onPickedFile = ::openUriDirectly,
+                onPickedFile = { uri -> openUriDirectly(uri) },
                 onNavigateToMoreTools = { navController.navigate(AppRoute.MoreFilesTools) }
             )
         }
@@ -362,7 +454,7 @@ fun SaWLimNavHost(
                 onBack = { navController.popBackStack() },
                 onSeeAllTools = { navigateBottomTab(BottomNavTab.TOOLS) },
                 onSelectTool = { tool -> navController.navigate(AppRoute.ToolFlow(tool)) },
-                onPickedCloudFile = ::openUriDirectly,
+                onPickedCloudFile = { uri -> openUriDirectly(uri) },
                 onSharePickedFile = { uri ->
                     val item = container.fileRepository.importUri(uri, markOpened = false)
                     val intent = container.shareHelper.buildShareIntent(
@@ -370,7 +462,7 @@ fun SaWLimNavHost(
                         item?.name ?: "Document",
                         item?.mimeType
                     )
-                    if (intent != null) context.startActivity(intent)
+                    if (intent != null) safeStartActivity(context, intent) else false
                 },
                 onOpenPremium = { navController.navigate(AppRoute.Premium) },
                 onSelectBottomTab = ::navigateBottomTab
@@ -390,6 +482,24 @@ fun SaWLimNavHost(
                 },
                 onOpenDocx = { uriStr ->
                     navController.navigate(AppRoute.TextViewer(Uri.encode(uriStr), isDocx = true))
+                }
+            )
+        }
+
+        composable<AppRoute.PdfMaker> {
+            val vm: PdfMakerViewModel = viewModel(factory = PdfMakerViewModel.Factory(container))
+            PdfMakerRoute(
+                viewModel = vm,
+                onBack = { navController.popBackStack() },
+                onCreatedAndOpenViewer = { item ->
+                    navController.navigate(AppRoute.Viewer(Uri.encode(item.uri))) {
+                        popUpTo(AppRoute.PdfMaker) { inclusive = true }
+                    }
+                },
+                onCreatedAndOpenEditor = { item ->
+                    navController.navigate(AppRoute.EditPdf(Uri.encode(item.uri))) {
+                        popUpTo(AppRoute.PdfMaker) { inclusive = true }
+                    }
                 }
             )
         }

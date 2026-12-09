@@ -27,5 +27,6 @@ sealed interface AppRoute {
     ) : AppRoute
     @Serializable data object MoreFilesTools : AppRoute
     @Serializable data class ToolFlow(val tool: ToolType, val preselectedEncodedUri: String? = null) : AppRoute
+    @Serializable data object PdfMaker : AppRoute
     @Serializable data object Premium : AppRoute
 }

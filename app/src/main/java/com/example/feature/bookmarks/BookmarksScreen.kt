@@ -29,9 +29,9 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +70,9 @@ import com.example.ui.components.SaWLimKebabMenu
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
+import com.example.ui.theme.tactileRaised
 import com.example.util.Formatters
+import com.example.util.safeStartActivity
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -126,7 +128,7 @@ fun BookmarksRoute(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) },
         bottomBar = {
             AppBottomNav(
                 selectedTab = BottomNavTab.BOOKMARKS,
@@ -175,15 +177,12 @@ fun BookmarksRoute(
                         items(bookmarks, key = { it.id }) { item ->
                             val dateStr = Formatters.formatRelativeDate(context, item.createdAt)
                             val meta = stringResource(R.string.bookmarks_row_meta, item.pageIndex + 1, dateStr)
-                            val shape = RoundedCornerShape(SaWLimDimens.CardRadius)
                             Box {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .defaultMinSize(minHeight = 72.dp)
-                                        .shadow(6.dp, shape, ambientColor = SaWLimColors.ShadowAmbient, spotColor = SaWLimColors.ShadowAmbient)
-                                        .clip(shape)
-                                        .background(SaWLimColors.Surface)
+                                        .tactileRaised(cornerRadius = SaWLimDimens.CardRadius, elevation = 7.dp)
                                         .clickable {
                                             if (!item.available) {
                                                 scope.launch {
@@ -236,7 +235,15 @@ fun BookmarksRoute(
                                         ) {
                                             scope.launch {
                                                 val intent = viewModel.buildShareIntent(item)
-                                                if (intent != null) context.startActivity(intent)
+                                                if (intent != null) {
+                                                    safeStartActivity(context, intent) {
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                                                        }
+                                                    }
+                                                } else {
+                                                    snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                                                }
                                             }
                                         },
                                         KebabMenuItem(

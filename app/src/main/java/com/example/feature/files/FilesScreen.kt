@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.Add
@@ -50,9 +51,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +73,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,9 +82,11 @@ import com.example.AppContainer
 import com.example.R
 import com.example.data.prefs.AppPreferences
 import com.example.data.repository.FileRepository
+import com.example.data.saf.UriResolver
 import com.example.domain.model.FileItem
 import com.example.domain.model.FilesFilter
 import com.example.domain.model.SortOrder
+import com.example.domain.model.ToolResult
 import com.example.pdf.PdfWriter
 import com.example.pdf.ShareHelper
 import com.example.ui.components.AppBottomNav
@@ -103,7 +107,11 @@ import com.example.ui.components.SaWLimSearchBar
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
+import com.example.ui.theme.tactileRaised
 import com.example.util.Formatters
+import com.example.util.SafInitialUriHelper
+import com.example.util.safeLaunch
+import com.example.util.safeStartActivity
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -116,6 +124,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class FilesUiState(
     val files: List<FileItem> = emptyList(),
@@ -131,6 +140,7 @@ data class FilesUiState(
 class FilesViewModel(
     private val fileRepository: FileRepository,
     private val preferences: AppPreferences,
+    private val uriResolver: UriResolver,
     private val pdfWriter: PdfWriter,
     private val shareHelper: ShareHelper
 ) : ViewModel() {
@@ -241,6 +251,44 @@ class FilesViewModel(
         }
     }
 
+    fun connectAndScanFolder(treeUri: Uri, onComplete: (Int) -> Unit) {
+        viewModelScope.launch {
+            uriResolver.takePersistableTreePermission(treeUri)
+            preferences.setBrowseRootUri(treeUri.toString())
+            val count = fileRepository.syncBrowseFolder(treeUri)
+            onComplete(count)
+        }
+    }
+
+    fun importImagesAsPdf(
+        imageUris: List<Uri>,
+        onCreated: (FileItem) -> Unit,
+        onError: () -> Unit
+    ) {
+        if (imageUris.isEmpty()) {
+            onError()
+            return
+        }
+        viewModelScope.launch {
+            val fileName = "Scan_${System.currentTimeMillis() % 100000}.pdf"
+            when (
+                val res = pdfWriter.imagesToPdf(
+                    imageUris = imageUris.map { it.toString() },
+                    fitA4 = true,
+                    outputName = fileName,
+                    onProgress = {}
+                )
+            ) {
+                is ToolResult.Success -> {
+                    val outUri = res.outputUris.firstOrNull()
+                    val item = outUri?.let { fileRepository.importUri(Uri.parse(it), markOpened = true) }
+                    if (item != null) onCreated(item) else onError()
+                }
+                is ToolResult.Failure -> onError()
+            }
+        }
+    }
+
     fun scanConnectedFolder(onComplete: (Int) -> Unit) {
         viewModelScope.launch {
             val root = preferences.browseRootUri.firstOrNull()
@@ -262,6 +310,7 @@ class FilesViewModel(
             return FilesViewModel(
                 fileRepository = container.fileRepository,
                 preferences = container.preferences,
+                uriResolver = container.uriResolver,
                 pdfWriter = container.pdfWriter,
                 shareHelper = container.shareHelper
             ) as T
@@ -275,6 +324,7 @@ fun FilesRoute(
     viewModel: FilesViewModel,
     focusSearch: Boolean = false,
     onOpenFile: (FileItem) -> Unit,
+    onOpenPdfMaker: () -> Unit,
     onSelectBottomTab: (BottomNavTab) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -283,6 +333,7 @@ fun FilesRoute(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddSheet by remember { mutableStateOf(false) }
+    var pendingCameraPhotoUri by remember { mutableStateOf<Uri?>(null) }
 
     val openDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -291,6 +342,34 @@ fun FilesRoute(
             viewModel.importUri(uri, markOpened = true) { item ->
                 if (item != null) onOpenFile(item)
             }
+        }
+    }
+
+    val connectFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.connectAndScanFolder(treeUri) { count ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.folder_scan_complete, count))
+                }
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val captured = pendingCameraPhotoUri
+        pendingCameraPhotoUri = null
+        if (success && captured != null) {
+            viewModel.importImagesAsPdf(
+                imageUris = listOf(captured),
+                onCreated = { onOpenFile(it) },
+                onError = {
+                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_unknown)) }
+                }
+            )
         }
     }
 
@@ -308,6 +387,48 @@ fun FilesRoute(
         }
     }
 
+    fun launchDocumentPicker() {
+        openDocLauncher.safeLaunch(
+            arrayOf(
+                "application/pdf",
+                "application/x-pdf",
+                "text/plain",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            )
+        ) {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+        }
+    }
+
+    fun launchConnectFolder() {
+        val initialUri = SafInitialUriHelper.defaultDocumentsInitialUri()
+        val ok = if (initialUri != null) connectFolderLauncher.safeLaunch(initialUri) else false
+        if (!ok) {
+            connectFolderLauncher.safeLaunch(null) {
+                scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+            }
+        }
+    }
+
+    fun launchCameraCapture() {
+        val camUri = runCatching {
+            val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+            val photoFile = File(dir, "scan_${System.currentTimeMillis()}.jpg")
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
+        }.getOrNull()
+        if (camUri == null) {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_camera_unavailable)) }
+            return
+        }
+        pendingCameraPhotoUri = camUri
+        cameraLauncher.safeLaunch(camUri) {
+            pendingCameraPhotoUri = null
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_camera_unavailable)) }
+        }
+    }
+
     FilesScreen(
         state = state,
         focusSearch = focusSearch,
@@ -322,6 +443,8 @@ fun FilesRoute(
                 }
             }
         },
+        onConnectFolder = ::launchConnectFolder,
+        onQuickImport = ::launchDocumentPicker,
         onOpenFile = { file ->
             if (!file.available) {
                 scope.launch {
@@ -344,7 +467,13 @@ fun FilesRoute(
         onShareFile = { file ->
             scope.launch {
                 val intent = viewModel.buildShareIntent(file)
-                if (intent != null) context.startActivity(intent)
+                if (intent != null) {
+                    safeStartActivity(context, intent) {
+                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app)) }
+                    }
+                } else {
+                    snackbarHostState.showSnackbar(context.getString(R.string.error_no_share_app))
+                }
             }
         },
         onRemoveFile = { viewModel.removeFromList(it.uri) },
@@ -367,15 +496,18 @@ fun FilesRoute(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable {
                         showAddSheet = false
-                        openDocLauncher.launch(
-                            arrayOf(
-                                "application/pdf",
-                                "text/plain",
-                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                            )
-                        )
+                        launchDocumentPicker()
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.action_connect_folder), style = SaWLimTextStyles.CardTitle) },
+                    leadingContent = {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = SaWLimColors.ProtectOrange)
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable {
+                        showAddSheet = false
+                        launchConnectFolder()
                     }
                 )
                 ListItem(
@@ -387,7 +519,7 @@ fun FilesRoute(
                     modifier = Modifier.clickable {
                         showAddSheet = false
                         if (activity == null) {
-                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.scanner_unavailable)) }
+                            launchCameraCapture()
                             return@clickable
                         }
                         try {
@@ -399,30 +531,42 @@ fun FilesRoute(
                             GmsDocumentScanning.getClient(options)
                                 .getStartScanIntent(activity)
                                 .addOnSuccessListener { intentSender ->
-                                    scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                                }
-                                .addOnFailureListener {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.scanner_unavailable))
+                                    scannerLauncher.safeLaunch(IntentSenderRequest.Builder(intentSender).build()) {
+                                        launchCameraCapture()
                                     }
                                 }
+                                .addOnFailureListener {
+                                    launchCameraCapture()
+                                }
                         } catch (_: Throwable) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(context.getString(R.string.scanner_unavailable))
-                            }
+                            launchCameraCapture()
                         }
                     }
                 )
                 ListItem(
-                    headlineContent = { Text(stringResource(R.string.fab_create_new_pdf), style = SaWLimTextStyles.CardTitle) },
+                    headlineContent = { Text(stringResource(R.string.fab_camera_to_pdf), style = SaWLimTextStyles.CardTitle) },
                     leadingContent = {
-                        Icon(Icons.AutoMirrored.Outlined.NoteAdd, contentDescription = null, tint = SaWLimColors.RotateGreen)
+                        Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = SaWLimColors.SplitSlate)
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable {
                         showAddSheet = false
-                        viewModel.createNewBlankPdf(onOpenFile)
+                        launchCameraCapture()
                     }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.fab_create_new_pdf), style = SaWLimTextStyles.CardTitle) },
+                    supportingContent = { Text(stringResource(R.string.pdf_maker_tool_sub), style = SaWLimTextStyles.Caption) },
+                    leadingContent = {
+                        Icon(Icons.AutoMirrored.Outlined.NoteAdd, contentDescription = null, tint = SaWLimColors.RotateGreen)
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .testTag("files_create_pdf_maker")
+                        .clickable {
+                            showAddSheet = false
+                            onOpenPdfMaker()
+                        }
                 )
             }
         }
@@ -438,6 +582,8 @@ fun FilesScreen(
     onSelectFilter: (FilesFilter) -> Unit,
     onToggleGrid: () -> Unit,
     onScanFolder: () -> Unit,
+    onConnectFolder: () -> Unit = {},
+    onQuickImport: () -> Unit = {},
     onOpenFile: (FileItem) -> Unit,
     onToggleFavorite: (FileItem) -> Unit,
     onRenameFile: (FileItem, String) -> Unit,
@@ -461,7 +607,7 @@ fun FilesScreen(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) },
         bottomBar = {
             AppBottomNav(
                 selectedTab = BottomNavTab.FILES,
@@ -532,6 +678,14 @@ fun FilesScreen(
                                 modifier = Modifier.testTag("files_scan_folder")
                             )
                             Spacer(Modifier.width(4.dp))
+                        } else {
+                            CircleIconButton(
+                                icon = Icons.Outlined.FolderOpen,
+                                contentDescription = stringResource(R.string.action_connect_folder),
+                                onClick = onConnectFolder,
+                                modifier = Modifier.testTag("files_connect_folder")
+                            )
+                            Spacer(Modifier.width(4.dp))
                         }
                         CircleIconButton(
                             icon = if (state.isGridMode) Icons.AutoMirrored.Rounded.FormatListBulleted else Icons.Rounded.GridView,
@@ -596,7 +750,9 @@ fun FilesScreen(
                             !state.hasAnyFiles -> EmptyState(
                                 illustration = { EmptyFilesIllustration() },
                                 title = stringResource(R.string.empty_files_title),
-                                body = stringResource(R.string.empty_files_body)
+                                body = stringResource(R.string.empty_files_body),
+                                actionLabel = stringResource(R.string.action_open_file),
+                                onAction = onQuickImport
                             )
                             state.debouncedQuery.isNotBlank() -> EmptyState(
                                 illustration = { EmptySearchIllustration() },
@@ -719,15 +875,12 @@ private fun FileGridCard(
     onMenu: () -> Unit
 ) {
     val context = LocalContext.current
-    val shape = RoundedCornerShape(SaWLimDimens.CardRadius)
     val metadata = Formatters.formatFileMetadata(context, file.sizeBytes, file.lastOpened ?: file.lastModified)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(6.dp, shape, ambientColor = SaWLimColors.ShadowAmbient, spotColor = SaWLimColors.ShadowAmbient)
-            .clip(shape)
-            .background(SaWLimColors.Surface)
+            .tactileRaised(cornerRadius = SaWLimDimens.CardRadius, elevation = 6.dp)
             .clickable(onClick = onOpen)
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally

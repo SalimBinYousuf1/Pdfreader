@@ -53,9 +53,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -69,8 +69,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -92,13 +95,15 @@ import com.example.AppContainer
 import com.example.R
 import com.example.data.repository.AnnotationRepository
 import com.example.data.repository.FileRepository
+import com.example.data.saf.UriResolver
 import com.example.domain.model.NormPoint
 import com.example.domain.model.NormRect
 import com.example.domain.model.ShapeKind
 import com.example.domain.model.StagedAnnotation
-import com.example.feature.edit.TextInputDialog
-import com.example.feature.edit.drawStagedAnnotations
-import com.example.feature.edit.rememberUriBitmap
+import com.example.ui.components.TextInputDialog
+import com.example.ui.components.drawStagedAnnotations
+import com.example.ui.components.rememberUriBitmap
+import com.example.pdf.PageBitmapCache
 import com.example.pdf.PdfOpenResult
 import com.example.pdf.PdfPageSize
 import com.example.pdf.PdfRenderEngine
@@ -115,6 +120,7 @@ import com.example.ui.components.StickyNoteBubble
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
+import com.example.util.safeLaunch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -123,6 +129,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.roundToInt
+
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.TextButton
 
 enum class AnnotateTool {
     PEN,
@@ -146,6 +157,7 @@ data class AnnotateUiState(
     val savedAnnotationsCount: Int = 0,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val canOverwriteOriginal: Boolean = false,
     val isSaving: Boolean = false
 )
 
@@ -153,6 +165,8 @@ class AnnotateViewModel(
     encodedUri: String,
     private val fileRepository: FileRepository,
     private val annotationRepository: AnnotationRepository,
+    private val uriResolver: UriResolver,
+    private val bitmapCache: PageBitmapCache,
     private val renderEngine: PdfRenderEngine,
     private val pdfWriter: PdfWriter
 ) : ViewModel() {
@@ -170,11 +184,13 @@ class AnnotateViewModel(
         viewModelScope.launch {
             val file = fileRepository.getByUri(uriString)
             val saved = annotationRepository.getAnnotations(uriString)
+            val writable = uriResolver.hasWritePermission(uriString)
             _uiState.update {
                 it.copy(
                     fileName = file?.name ?: "Document.pdf",
                     annotations = saved,
-                    savedAnnotationsCount = saved.size
+                    savedAnnotationsCount = saved.size,
+                    canOverwriteOriginal = writable
                 )
             }
             when (val openRes = renderEngine.open(uriString)) {
@@ -276,7 +292,12 @@ class AnnotateViewModel(
         }
     }
 
-    fun saveAnnotations(destinationUri: Uri?, onSuccess: () -> Unit, onFailure: () -> Unit) {
+    fun saveAnnotations(
+        destinationUri: Uri?,
+        overwriteOriginal: Boolean = false,
+        onSuccess: (Uri) -> Unit,
+        onFailure: () -> Unit
+    ) {
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true) }
@@ -284,10 +305,12 @@ class AnnotateViewModel(
                 sourceUriString = uriString,
                 destinationUri = destinationUri,
                 annotations = _uiState.value.annotations,
-                outputFileName = "Annotated_${_uiState.value.fileName}"
+                outputFileName = "Annotated_${_uiState.value.fileName}",
+                overwriteOriginal = overwriteOriginal
             )
             result.onSuccess { outUri ->
                 val targetUri = outUri.toString()
+                bitmapCache.evictForUri(targetUri)
                 fileRepository.importUri(outUri, markOpened = true)
                 if (targetUri == uriString) {
                     annotationRepository.saveAnnotations(targetUri, emptyList())
@@ -298,7 +321,7 @@ class AnnotateViewModel(
                         savedAnnotationsCount = it.annotations.size
                     )
                 }
-                onSuccess()
+                onSuccess(outUri)
             }.onFailure {
                 _uiState.update { it.copy(isSaving = false) }
                 onFailure()
@@ -326,6 +349,8 @@ class AnnotateViewModel(
                 encodedUri = encodedUri,
                 fileRepository = container.fileRepository,
                 annotationRepository = container.annotationRepository,
+                uriResolver = container.uriResolver,
+                bitmapCache = container.bitmapCache,
                 renderEngine = container.createRenderEngine(),
                 pdfWriter = container.pdfWriter
             ) as T
@@ -344,6 +369,8 @@ fun AnnotateRoute(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var showOverwriteConfirm by remember { mutableStateOf(false) }
     var pendingTextPoint by remember { mutableStateOf<NormPoint?>(null) }
     var pendingNotePoint by remember { mutableStateOf<NormPoint?>(null) }
 
@@ -353,6 +380,7 @@ fun AnnotateRoute(
         if (uri != null) {
             viewModel.saveAnnotations(
                 destinationUri = uri,
+                overwriteOriginal = false,
                 onSuccess = {
                     scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.saved_snackbar)) }
                 },
@@ -382,6 +410,18 @@ fun AnnotateRoute(
                 )
             )
         },
+        onAddDraggedRect = { norm ->
+            val argb = state.selectedColor.toArgb().toLong() and 0xFFFFFFFFL
+            val id = UUID.randomUUID().toString()
+            val ann: StagedAnnotation = when (state.activeTool) {
+                AnnotateTool.HIGHLIGHTER -> StagedAnnotation.Highlight(id, state.currentPage, argb, norm)
+                AnnotateTool.UNDERLINE -> StagedAnnotation.Underline(id, state.currentPage, argb, norm)
+                AnnotateTool.STRIKEOUT -> StagedAnnotation.Strikeout(id, state.currentPage, argb, norm)
+                AnnotateTool.RECTANGLE -> StagedAnnotation.Shape(id, state.currentPage, argb, ShapeKind.RECTANGLE, norm)
+                else -> return@AnnotateScreen
+            }
+            viewModel.addAnnotation(ann)
+        },
         onTapCanvas = { pt ->
             val argb = state.selectedColor.toArgb().toLong() and 0xFFFFFFFFL
             when (state.activeTool) {
@@ -389,7 +429,7 @@ fun AnnotateRoute(
                     StagedAnnotation.Highlight(
                         id = UUID.randomUUID().toString(),
                         pageIndex = state.currentPage,
-                        colorArgb = 0xFFFFC93C,
+                        colorArgb = argb,
                         rect = NormRect(
                             (pt.x - 0.16f).coerceIn(0f, 0.7f),
                             (pt.y - 0.025f).coerceIn(0f, 0.95f),
@@ -446,11 +486,99 @@ fun AnnotateRoute(
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
         onClearClick = { showClearConfirm = true },
-        onSaveClick = {
-            createDocLauncher.launch("Annotated_${state.fileName}")
-        },
+        onSaveClick = { showSaveDialog = true },
         onCancelSave = viewModel::cancelSave
     )
+
+    if (showSaveDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            shape = RoundedCornerShape(SaWLimDimens.CardRadius),
+            containerColor = SaWLimColors.Surface,
+            title = { Text(stringResource(R.string.action_save), style = SaWLimTextStyles.SectionTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (state.canOverwriteOriginal) {
+                        ListItem(
+                            headlineContent = { Text(stringResource(R.string.overwrite_original), style = SaWLimTextStyles.CardTitle) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showSaveDialog = false
+                                    showOverwriteConfirm = true
+                                }
+                        )
+                    }
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.edit_quick_save_copy), style = SaWLimTextStyles.CardTitle) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                showSaveDialog = false
+                                viewModel.saveAnnotations(
+                                    destinationUri = null,
+                                    overwriteOriginal = false,
+                                    onSuccess = {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(R.string.edit_saved_copy_msg, "Annotated_${state.fileName}")
+                                            )
+                                        }
+                                    },
+                                    onFailure = {
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_unknown)) }
+                                    }
+                                )
+                            }
+                    )
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.save_as_copy), style = SaWLimTextStyles.CardTitle) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                showSaveDialog = false
+                                createDocLauncher.safeLaunch("Annotated_${state.fileName}") {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker))
+                                    }
+                                }
+                            }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSaveDialog = false }) {
+                    Text(stringResource(R.string.action_cancel), style = SaWLimTextStyles.Body)
+                }
+            }
+        )
+    }
+
+    if (showOverwriteConfirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.confirm_overwrite_title),
+            body = stringResource(R.string.confirm_overwrite_body),
+            confirmText = stringResource(R.string.overwrite_original),
+            dismissText = stringResource(R.string.action_cancel),
+            onConfirm = {
+                showOverwriteConfirm = false
+                viewModel.saveAnnotations(
+                    destinationUri = null,
+                    overwriteOriginal = true,
+                    onSuccess = {
+                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.saved_snackbar)) }
+                    },
+                    onFailure = {
+                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_unknown)) }
+                    }
+                )
+            },
+            onDismiss = { showOverwriteConfirm = false }
+        )
+    }
 
     if (showClearConfirm) {
         ConfirmDialog(
@@ -528,6 +656,7 @@ fun AnnotateScreen(
     onSelectColor: (Color) -> Unit,
     onSelectTool: (AnnotateTool) -> Unit,
     onAddStroke: (List<NormPoint>) -> Unit,
+    onAddDraggedRect: (NormRect) -> Unit,
     onTapCanvas: (NormPoint) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -537,6 +666,8 @@ fun AnnotateScreen(
 ) {
     var kebabExpanded by remember { mutableStateOf(false) }
     var activeInkPoints by remember { mutableStateOf<List<NormPoint>>(emptyList()) }
+    var activeDragStart by remember { mutableStateOf<NormPoint?>(null) }
+    var activeDragEnd by remember { mutableStateOf<NormPoint?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
@@ -551,7 +682,7 @@ fun AnnotateScreen(
     Scaffold(
         containerColor = SaWLimColors.Background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SaWLimSnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -756,6 +887,11 @@ fun AnnotateScreen(
                                     }
                                 }
 
+                            val supportsDragRect = state.activeTool == AnnotateTool.HIGHLIGHTER ||
+                                state.activeTool == AnnotateTool.UNDERLINE ||
+                                state.activeTool == AnnotateTool.STRIKEOUT ||
+                                state.activeTool == AnnotateTool.RECTANGLE
+
                             Canvas(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -767,26 +903,58 @@ fun AnnotateScreen(
                                     .pointerInput(state.activeTool, boxW, boxH) {
                                         detectDragGestures(
                                             onDragStart = { start ->
+                                                val pt = NormPoint(
+                                                    (start.x / boxW).coerceIn(0f, 1f),
+                                                    (start.y / boxH).coerceIn(0f, 1f)
+                                                )
                                                 if (state.activeTool == AnnotateTool.PEN) {
-                                                    activeInkPoints = listOf(NormPoint(start.x / boxW, start.y / boxH))
+                                                    activeInkPoints = listOf(pt)
+                                                } else if (supportsDragRect) {
+                                                    activeDragStart = pt
+                                                    activeDragEnd = pt
                                                 }
                                             },
                                             onDrag = { change, _ ->
+                                                change.consume()
+                                                val pt = NormPoint(
+                                                    (change.position.x / boxW).coerceIn(0f, 1f),
+                                                    (change.position.y / boxH).coerceIn(0f, 1f)
+                                                )
                                                 if (state.activeTool == AnnotateTool.PEN) {
-                                                    change.consume()
-                                                    activeInkPoints = activeInkPoints + NormPoint(
-                                                        (change.position.x / boxW).coerceIn(0f, 1f),
-                                                        (change.position.y / boxH).coerceIn(0f, 1f)
-                                                    )
+                                                    activeInkPoints = activeInkPoints + pt
+                                                } else if (supportsDragRect && activeDragStart != null) {
+                                                    activeDragEnd = pt
                                                 }
                                             },
                                             onDragEnd = {
                                                 if (state.activeTool == AnnotateTool.PEN && activeInkPoints.size >= 2) {
                                                     onAddStroke(activeInkPoints)
+                                                } else if (supportsDragRect) {
+                                                    val s = activeDragStart
+                                                    val e = activeDragEnd
+                                                    if (s != null && e != null) {
+                                                        val rect = NormRect(s.x, s.y, e.x, e.y).normalized()
+                                                        if ((rect.right - rect.left) >= 0.03f || (rect.bottom - rect.top) >= 0.02f) {
+                                                            val finalized = if (state.activeTool != AnnotateTool.RECTANGLE &&
+                                                                (rect.bottom - rect.top) < 0.025f
+                                                            ) {
+                                                                rect.copy(bottom = (rect.top + 0.03f).coerceAtMost(1f))
+                                                            } else {
+                                                                rect
+                                                            }
+                                                            onAddDraggedRect(finalized)
+                                                        }
+                                                    }
                                                 }
                                                 activeInkPoints = emptyList()
+                                                activeDragStart = null
+                                                activeDragEnd = null
                                             },
-                                            onDragCancel = { activeInkPoints = emptyList() }
+                                            onDragCancel = {
+                                                activeInkPoints = emptyList()
+                                                activeDragStart = null
+                                                activeDragEnd = null
+                                            }
                                         )
                                     }
                             ) {
@@ -795,6 +963,39 @@ fun AnnotateScreen(
                                     activeInk = activeInkPoints,
                                     activeInkColor = state.selectedColor
                                 )
+
+                                val dStart = activeDragStart
+                                val dEnd = activeDragEnd
+                                if (dStart != null && dEnd != null) {
+                                    val r = NormRect(dStart.x, dStart.y, dEnd.x, dEnd.y).normalized()
+                                    val topLeft = Offset(r.left * size.width, r.top * size.height)
+                                    val rSize = Size(
+                                        ((r.right - r.left) * size.width).coerceAtLeast(4f),
+                                        ((r.bottom - r.top) * size.height).coerceAtLeast(4f)
+                                    )
+                                    when (state.activeTool) {
+                                        AnnotateTool.HIGHLIGHTER -> drawRect(
+                                            state.selectedColor.copy(alpha = 0.38f),
+                                            topLeft,
+                                            rSize
+                                        )
+                                        AnnotateTool.RECTANGLE -> drawRect(
+                                            state.selectedColor,
+                                            topLeft,
+                                            rSize,
+                                            style = Stroke(3.dp.toPx())
+                                        )
+                                        else -> drawRect(
+                                            state.selectedColor.copy(alpha = 0.7f),
+                                            topLeft,
+                                            rSize,
+                                            style = Stroke(
+                                                width = 1.5.dp.toPx(),
+                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                                            )
+                                        )
+                                    }
+                                }
                             }
 
                             pageAnnotations

@@ -398,8 +398,8 @@ fun ProEditorCanvas(
                                     val selectedAnn = pageAnnotations.firstOrNull { it.id == state.selectedAnnotationId }
                                     val isHandleHit = selectedAnn != null && isOnResizeHandle(selectedAnn, nx, ny)
                                     val hitAnn = findAnnotationAt(pageAnnotations, nx, ny)
-                                    if (isHandleHit) {
-                                        draggingSelectedId = selectedAnn!!.id
+                                    if (isHandleHit && selectedAnn != null) {
+                                        draggingSelectedId = selectedAnn.id
                                         draggingTargetIsResize = true
                                         onBeginDragMutation()
                                     } else if (hitAnn != null && (state.activeTool == ProEditorTool.SELECT || !state.activeTool.isDragBoxTool)) {
@@ -445,15 +445,17 @@ fun ProEditorCanvas(
                                 }
                             },
                             onDragEnd = {
+                                val startPt = dragBoxStart
+                                val endPt = dragBoxEnd
                                 if (state.activeTool.isFreehandTool && activeInk.size >= 2) {
                                     onAddInkStroke(activeInk)
-                                } else if (dragBoxStart != null && dragBoxEnd != null) {
+                                } else if (startPt != null && endPt != null) {
                                     onAddBoxAnnotation(
                                         NormRect(
-                                            dragBoxStart!!.x,
-                                            dragBoxStart!!.y,
-                                            dragBoxEnd!!.x,
-                                            dragBoxEnd!!.y
+                                            startPt.x,
+                                            startPt.y,
+                                            endPt.x,
+                                            endPt.y
                                         )
                                     )
                                 }

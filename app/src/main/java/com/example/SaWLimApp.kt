@@ -17,6 +17,7 @@ import com.example.pdf.PdfPasswordStore
 import com.example.pdf.PdfRenderEngine
 import com.example.pdf.PdfWriter
 import com.example.pdf.ShareHelper
+import com.example.util.PdfNotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +26,8 @@ import kotlinx.coroutines.launch
 class AppContainer(private val app: Application) {
     val database: AppDatabase by lazy {
         Room.databaseBuilder(app, AppDatabase::class.java, "sawlim.db")
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
             .build()
     }
 
@@ -61,6 +64,7 @@ class SaWLimApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashDiagnosticLogger()
         if (BuildConfig.DEBUG) {
             StrictMode.setThreadPolicy(
                 StrictMode.ThreadPolicy.Builder()
@@ -78,8 +82,24 @@ class SaWLimApp : Application() {
             )
         }
         container = AppContainer(this)
+        PdfNotificationHelper.ensureChannel(this)
         appScope.launch {
             PdfBoxInitializer.ensureInitialized(applicationContext)
+        }
+    }
+
+    private fun installCrashDiagnosticLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                com.example.util.AppLogger.e("Uncaught exception on ${thread.name}", throwable)
+                val logFile = java.io.File(filesDir, "last_crash.log")
+                logFile.writeText(
+                    "Thread: ${thread.name}\nTime: ${System.currentTimeMillis()}\n" +
+                        android.util.Log.getStackTraceString(throwable)
+                )
+            }
+            previous?.uncaughtException(thread, throwable)
         }
     }
 }

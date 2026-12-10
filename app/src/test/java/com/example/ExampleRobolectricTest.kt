@@ -28,6 +28,7 @@ import com.example.pdf.PdfPasswordStore
 import com.example.pdf.PdfWriter
 import com.example.util.BitmapDecodeUtils
 import com.example.util.Formatters
+import com.example.util.safeDecodeUri
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -307,7 +308,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `play policy manifest requests no broad storage or camera permissions`() {
+    fun `manifest declares all files and notification permissions without media or camera`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         @Suppress("DEPRECATION")
         val requested = context.packageManager
@@ -317,16 +318,22 @@ class ExampleRobolectricTest {
             ?: emptySet()
 
         val prohibited = listOf(
-            Manifest.permission.READ_EXTERNAL_STORAGE,
             Manifest.permission.WRITE_EXTERNAL_STORAGE,
             "android.permission.READ_MEDIA_IMAGES",
             "android.permission.READ_MEDIA_VIDEO",
-            "android.permission.MANAGE_EXTERNAL_STORAGE",
             Manifest.permission.CAMERA
         )
         prohibited.forEach { perm ->
             assertFalse("Prohibited permission declared: $perm", requested.contains(perm))
         }
+        assertTrue(
+            "All files access permission should be declared for automatic device-wide PDF indexing",
+            requested.contains("android.permission.MANAGE_EXTERNAL_STORAGE")
+        )
+        assertTrue(
+            "Runtime notification permission should be declared for export alerts",
+            requested.contains(Manifest.permission.POST_NOTIFICATIONS)
+        )
     }
 
     @Test
@@ -355,12 +362,62 @@ class ExampleRobolectricTest {
         prefs.setUserName("Test Creator")
         prefs.setOnboardingDone(true)
         prefs.setBrowseRootUri("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
+        prefs.setPermissionPromptDismissed(true)
 
         assertEquals("Test Creator", prefs.userName.first())
         assertTrue(prefs.onboardingDone.first())
+        assertTrue(prefs.permissionPromptDismissed.first())
         assertEquals(
             "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
             prefs.browseRootUri.first()
         )
+    }
+
+    @Test
+    fun `repository automatically indexes updates and prunes exported PDFs cleanly`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<SaWLimApp>()
+        val writer = app.container.pdfWriter
+        val createdUri = writer.createBlankPdf("auto_indexed_test.pdf").getOrThrow()
+
+        val synced = app.container.fileRepository.syncAllAccessibleDocuments(null)
+        assertTrue(synced >= 1)
+        val initialDoc = app.container.fileRepository.observeAll().first()
+            .firstOrNull { it.name == "auto_indexed_test.pdf" }
+        assertNotNull(initialDoc)
+        assertTrue(app.container.fileRepository.getConnectedFolders(null).isEmpty())
+
+        // Modify existing file on disk (replace with 2-page PDF) and confirm resync updates stats & pageCount
+        val file = File(createdUri.path!!)
+        val secondUri = writer.createBlankPdf("auto_indexed_extra.pdf").getOrThrow()
+        val mergeResult = writer.mergePdfs(
+            listOf(createdUri.toString(), secondUri.toString()),
+            "auto_indexed_merged_tmp.pdf"
+        ) {} as ToolResult.Success
+        val mergedFile = File(Uri.parse(mergeResult.outputUris.first()).path!!)
+        mergedFile.copyTo(file, overwrite = true)
+        mergedFile.delete()
+        File(secondUri.path!!).delete()
+        file.setLastModified(System.currentTimeMillis() + 5_000L)
+
+        app.container.fileRepository.syncAllAccessibleDocuments(null)
+        val updatedDoc = app.container.fileRepository.observeAll().first()
+            .firstOrNull { it.name == "auto_indexed_test.pdf" }
+        assertNotNull(updatedDoc)
+        assertEquals(file.length(), updatedDoc!!.sizeBytes)
+        assertEquals(2, updatedDoc.pageCount)
+
+        // Delete file from disk and confirm resync prunes it automatically
+        assertTrue(file.delete())
+        app.container.fileRepository.syncAllAccessibleDocuments(null)
+        val afterDelete = app.container.fileRepository.observeAll().first()
+        assertFalse(afterDelete.any { it.name == "auto_indexed_test.pdf" })
+    }
+
+    @Test
+    fun `safeDecodeUri handles malformed percent encoding gracefully without crashing`() {
+        assertEquals("content://test/my file.pdf", safeDecodeUri("content%3A%2F%2Ftest%2Fmy%20file.pdf"))
+        val malformed = "content://test/100%_report%ZZ.pdf"
+        val decoded = safeDecodeUri(malformed)
+        assertTrue(decoded.startsWith("content://test/100"))
     }
 }

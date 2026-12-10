@@ -127,6 +127,7 @@ import com.example.ui.theme.tactileRaised
 import com.example.util.Formatters
 import com.example.util.PasswordValidationResult
 import com.example.util.SafInitialUriHelper
+import com.example.util.safeDecodeUri
 import com.example.util.safeLaunch
 import com.example.util.safeLaunchMultiPhotoPicker
 import com.example.util.safeStartActivity
@@ -352,7 +353,7 @@ class ToolFlowViewModel(
 
     init {
         if (!preselectedEncodedUri.isNullOrBlank()) {
-            addPickedUris(listOf(Uri.parse(Uri.decode(preselectedEncodedUri))))
+            addPickedUris(listOf(Uri.parse(safeDecodeUri(preselectedEncodedUri))))
         }
     }
 

@@ -30,6 +30,7 @@ import com.example.pdf.PdfTextSpan
 import com.example.pdf.PdfWriter
 import com.example.ui.components.swapPageSlotsAndAnnotations
 import com.example.ui.components.withPageIndex
+import com.example.util.safeDecodeUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -54,7 +56,7 @@ class EditPdfViewModel(
     private val pdfWriter: PdfWriter
 ) : ViewModel() {
 
-    val uriString: String = Uri.decode(encodedUri)
+    val uriString: String = safeDecodeUri(encodedUri)
     private val undoStack = ArrayDeque<EditorSnapshot>()
     private val redoStack = ArrayDeque<EditorSnapshot>()
     private var originalPageSizes: List<PdfPageSize> = emptyList()
@@ -535,15 +537,17 @@ class EditPdfViewModel(
     fun ensureThumbnailsRendered() {
         val slots = _uiState.value.pageSlots
         viewModelScope.launch {
-            for (slot in slots) {
+            val capped = slots.take(80)
+            for (slot in capped) {
                 if (_uiState.value.thumbnails.containsKey(slot.id)) continue
                 if (slot.source is PdfPageSource.Original) {
-                    val raw = renderEngine.renderPage(uriString, slot.source.originalIndex, 280, isThumbnail = true).getOrNull()
+                    val raw = renderEngine.renderPage(uriString, slot.source.originalIndex, 200, isThumbnail = true).getOrNull()
                     val thumb = if (raw != null && slot.rotationDelta != 0) rotateBitmap(raw, slot.rotationDelta) else raw
                     _uiState.update { it.copy(thumbnails = it.thumbnails + (slot.id to thumb)) }
                 } else {
                     _uiState.update { it.copy(thumbnails = it.thumbnails + (slot.id to null)) }
                 }
+                yield()
             }
         }
     }
@@ -1336,8 +1340,8 @@ class EditPdfViewModel(
                     selectedIndices = selected,
                     outputFileName = outName
                 )
-                if (res.isSuccess) {
-                    val savedUri = res.getOrNull()!!
+                val savedUri = res.getOrNull()
+                if (res.isSuccess && savedUri != null) {
                     fileRepository.importUri(savedUri, markOpened = false)
                     _uiState.update {
                         it.copy(
@@ -1384,8 +1388,8 @@ class EditPdfViewModel(
                     overwriteOriginal = overwriteOriginal,
                     overlayConfig = s.documentOverlay
                 )
-                if (res.isSuccess) {
-                    val savedUri = res.getOrNull()!!
+                val savedUri = res.getOrNull()
+                if (res.isSuccess && savedUri != null) {
                     annotationRepository.saveAnnotations(uriString, emptyList())
                     fileRepository.importUri(savedUri, markOpened = true)
                     bitmapCache.evictAll()
@@ -1413,13 +1417,19 @@ class EditPdfViewModel(
     }
 
     override fun onCleared() {
+        cachedTextSpans.clear()
+        _uiState.update { it.copy(pageBitmap = null, thumbnails = emptyMap()) }
         renderEngine.close()
         super.onCleared()
     }
 
     private fun rotateBitmap(bmp: Bitmap, angle: Int): Bitmap {
-        val m = android.graphics.Matrix().apply { postRotate(angle.toFloat()) }
-        return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        return try {
+            val m = android.graphics.Matrix().apply { postRotate(angle.toFloat()) }
+            Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        } catch (_: OutOfMemoryError) {
+            bmp
+        }
     }
 
     private fun recolorAnnotation(ann: StagedAnnotation, colorArgb: Long): StagedAnnotation = when (ann) {

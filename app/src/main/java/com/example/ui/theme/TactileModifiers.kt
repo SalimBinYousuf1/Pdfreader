@@ -63,30 +63,37 @@ fun Modifier.tactileRaised(
             val darkArgb = SaWLimColors.NeuShadowDark.toArgb()
             val fillArgb = fill.toArgb()
             val strokeArgb = strokeColor.toArgb()
+            val lightPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+            val darkPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+            val fillPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+            val rimPaint = remember {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                }
+            }
+            val filterCache = remember { CachedBlurFilter() }
+
             this
                 .drawBehind {
-                    val radiusPx = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) * 0.5f)
-                    val offsetPx = elevation.toPx()
-                    val blurPx = (offsetPx * 1.75f).coerceAtLeast(2f)
+                    if (size.width <= 1f || size.height <= 1f) return@drawBehind
+                    val halfMin = minOf(size.width, size.height) * 0.5f
+                    val rawRadius = cornerRadius.toPx()
+                    val radiusPx = if (rawRadius.isFinite()) rawRadius.coerceIn(0f, halfMin.coerceAtLeast(0f)) else 0f
+                    val rawOffset = elevation.toPx()
+                    val offsetPx = if (rawOffset.isFinite()) rawOffset.coerceIn(1f, 28f) else 4f
+                    val rawBlur = offsetPx * 1.75f
+                    val blurPx = if (rawBlur.isFinite()) rawBlur.coerceIn(1f, 48f) else 8f
+                    val mask = filterCache.get(blurPx)
 
                     drawIntoCanvas { canvas ->
                         val nativeCanvas = canvas.nativeCanvas
-                        val lightPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = lightArgb
-                            maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-                        }
-                        val darkPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = darkArgb
-                            maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-                        }
-                        val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = fillArgb
-                        }
-                        val rimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = 0.85.dp.toPx()
-                            color = strokeArgb
-                        }
+                        lightPaint.color = lightArgb
+                        lightPaint.maskFilter = mask
+                        darkPaint.color = darkArgb
+                        darkPaint.maskFilter = mask
+                        fillPaint.color = fillArgb
+                        rimPaint.strokeWidth = 0.85.dp.toPx()
+                        rimPaint.color = strokeArgb
 
                         // Top-left bright highlight
                         nativeCanvas.drawRoundRect(
@@ -126,7 +133,8 @@ fun Modifier.tactileRaised(
                 )
                 .clip(shape)
                 .drawBehind {
-                    val radiusPx = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) * 0.5f)
+                    if (size.width <= 1f || size.height <= 1f) return@drawBehind
+                    val radiusPx = cornerRadius.toPx().coerceIn(0f, minOf(size.width, size.height) * 0.5f)
                     drawRoundRect(
                         color = fill,
                         cornerRadius = CornerRadius(radiusPx, radiusPx)
@@ -170,13 +178,34 @@ fun Modifier.tactileInset(
         AppThemeMode.LIGHT -> Color(0x18000000)
     }
 
+    val darkPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+        }
+    }
+    val lightPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+        }
+    }
+    val filterCache = remember { CachedBlurFilter() }
+
     this
         .clip(shape)
         .drawWithContent {
-            val radiusPx = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) * 0.5f)
-            val depthPx = depth.toPx()
-            val blurPx = (depthPx * 1.85f).coerceAtLeast(2f)
-            val strokeW = depthPx * 2.2f
+            if (size.width <= 1f || size.height <= 1f) {
+                drawContent()
+                return@drawWithContent
+            }
+            val halfMin = minOf(size.width, size.height) * 0.5f
+            val rawRadius = cornerRadius.toPx()
+            val radiusPx = if (rawRadius.isFinite()) rawRadius.coerceIn(0f, halfMin.coerceAtLeast(0f)) else 0f
+            val rawDepth = depth.toPx()
+            val depthPx = if (rawDepth.isFinite()) rawDepth.coerceIn(1f, 28f) else 4f
+            val rawBlur = depthPx * 1.85f
+            val blurPx = if (rawBlur.isFinite()) rawBlur.coerceIn(1f, 48f) else 8f
+            val strokeW = (depthPx * 2.2f).coerceIn(1f, 64f)
+            val mask = filterCache.get(blurPx)
 
             drawRoundRect(
                 color = fill,
@@ -198,12 +227,9 @@ fun Modifier.tactileInset(
                     val nativeCanvas = canvas.nativeCanvas
                     val expand = strokeW * 0.5f
 
-                    val darkPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                        style = android.graphics.Paint.Style.STROKE
-                        strokeWidth = strokeW
-                        color = darkRimArgb
-                        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-                    }
+                    darkPaint.strokeWidth = strokeW
+                    darkPaint.color = darkRimArgb
+                    darkPaint.maskFilter = mask
                     // Dark inner shadow cast down-right from top/left rim
                     nativeCanvas.drawRoundRect(
                         -expand + depthPx * 0.85f,
@@ -215,12 +241,9 @@ fun Modifier.tactileInset(
                         darkPaint
                     )
 
-                    val lightPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                        style = android.graphics.Paint.Style.STROKE
-                        strokeWidth = strokeW
-                        color = lightRimArgb
-                        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-                    }
+                    lightPaint.strokeWidth = strokeW
+                    lightPaint.color = lightRimArgb
+                    lightPaint.maskFilter = mask
                     // Bright inner highlight cast up-left onto bottom/right well wall
                     nativeCanvas.drawRoundRect(
                         -expand - depthPx * 0.85f,
@@ -243,4 +266,21 @@ fun Modifier.tactileInset(
                 )
             }
         }
+}
+
+private class CachedBlurFilter {
+    private var lastBlurPx: Float = -1f
+    private var cachedFilter: BlurMaskFilter? = null
+
+    fun get(blurPx: Float): BlurMaskFilter {
+        val safeBlur = if (blurPx.isFinite()) blurPx.coerceIn(1f, 48f) else 8f
+        val current = cachedFilter
+        if (current != null && lastBlurPx == safeBlur) {
+            return current
+        }
+        val created = BlurMaskFilter(safeBlur, BlurMaskFilter.Blur.NORMAL)
+        lastBlurPx = safeBlur
+        cachedFilter = created
+        return created
+    }
 }

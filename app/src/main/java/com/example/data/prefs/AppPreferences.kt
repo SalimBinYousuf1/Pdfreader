@@ -38,15 +38,12 @@ class AppPreferences(private val context: Context) {
         val LAST_TOOL_OPTIONS_JSON = stringPreferencesKey("last_tool_options_json")
         val SAVED_SIGNATURES_JSON = stringPreferencesKey("saved_signatures_json")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val PERMISSION_PROMPT_DISMISSED = booleanPreferencesKey("permission_prompt_dismissed")
     }
 
     private val safePrefsFlow: Flow<Preferences> = context.dataStore.data.catch { exception ->
-        if (exception is IOException) {
-            AppLogger.e("DataStore read error, emitting defaults", exception)
-            emit(emptyPreferences())
-        } else {
-            throw exception
-        }
+        AppLogger.e("DataStore read error, emitting defaults", exception)
+        emit(emptyPreferences())
     }
 
     val onboardingDone: Flow<Boolean> = safePrefsFlow.map { prefs ->
@@ -71,6 +68,10 @@ class AppPreferences(private val context: Context) {
 
     val themeMode: Flow<AppThemeMode> = safePrefsFlow.map { prefs ->
         AppThemeMode.fromKey(prefs[Keys.THEME_MODE])
+    }
+
+    val permissionPromptDismissed: Flow<Boolean> = safePrefsFlow.map { prefs ->
+        prefs[Keys.PERMISSION_PROMPT_DISMISSED] ?: false
     }
 
     val savedSignatures: Flow<List<SavedSignature>> = safePrefsFlow.map { prefs ->
@@ -109,6 +110,12 @@ class AppPreferences(private val context: Context) {
     suspend fun setThemeMode(mode: AppThemeMode) {
         safeEdit { prefs ->
             prefs[Keys.THEME_MODE] = mode.key
+        }
+    }
+
+    suspend fun setPermissionPromptDismissed(dismissed: Boolean) {
+        safeEdit { prefs ->
+            prefs[Keys.PERMISSION_PROMPT_DISMISSED] = dismissed
         }
     }
 

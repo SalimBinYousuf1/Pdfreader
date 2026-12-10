@@ -100,6 +100,7 @@ import com.example.ui.theme.SaWLimTextStyles
 import com.example.ui.theme.tactileRaised
 import com.example.util.Formatters
 import com.example.util.MarkdownEngine
+import com.example.util.safeDecodeUri
 import com.example.util.safeLaunch
 import com.example.util.safeStartActivity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -347,7 +348,7 @@ class TextViewerViewModel(
     private val shareHelper: ShareHelper
 ) : ViewModel() {
 
-    var uriString: String = Uri.decode(encodedUri)
+    var uriString: String = safeDecodeUri(encodedUri)
         private set
     private var originalLines: List<String> = emptyList()
 
@@ -607,23 +608,27 @@ fun TextViewerRoute(
         )
     }
 
-    if (showRenameDialog && state.file != null) {
-        RenameFileDialog(
-            initialName = state.file!!.name,
-            onConfirm = { newName ->
-                showRenameDialog = false
-                viewModel.renameFile(newName) { renamedOnDevice ->
-                    if (!renamedOnDevice) {
-                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.rename_not_supported)) }
+    if (showRenameDialog) {
+        state.file?.let { file ->
+            RenameFileDialog(
+                initialName = file.name,
+                onConfirm = { newName ->
+                    showRenameDialog = false
+                    viewModel.renameFile(newName) { renamedOnDevice ->
+                        if (!renamedOnDevice) {
+                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.rename_not_supported)) }
+                        }
                     }
-                }
-            },
-            onDismiss = { showRenameDialog = false }
-        )
+                },
+                onDismiss = { showRenameDialog = false }
+            )
+        }
     }
 
-    if (showInfoDialog && state.file != null) {
-        FileInfoDialog(file = state.file!!, onDismiss = { showInfoDialog = false })
+    if (showInfoDialog) {
+        state.file?.let { file ->
+            FileInfoDialog(file = file, onDismiss = { showInfoDialog = false })
+        }
     }
 }
 

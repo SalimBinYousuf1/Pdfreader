@@ -5,10 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
+import android.provider.BaseColumns
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.example.domain.model.DocType
 import com.example.util.AppLogger
+import com.example.util.DeviceStoragePermissionHelper
+import com.example.util.PdfNotificationHelper
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -109,10 +116,20 @@ class DocumentMetadataReader(private val context: Context) {
     }
 
     private fun readPdfPageCount(uri: Uri): Int? {
-        return try {
+        val rendererCount = try {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
                     renderer.pageCount
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        if (rendererCount != null) return rendererCount
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                PDDocument.load(stream, MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+                    doc.numberOfPages
                 }
             }
         } catch (_: Throwable) {
@@ -155,13 +172,28 @@ class UriResolver(private val context: Context) {
     fun isUriAccessible(uriString: String): Boolean {
         return try {
             val uri = Uri.parse(uriString)
-            if (uri.scheme == ContentResolver.SCHEME_FILE) {
-                val path = uri.path ?: return false
-                File(path).let { it.exists() && it.canRead() }
-            } else if (uri.authority == "${context.packageName}.fileprovider") {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
-            } else {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+            when {
+                uri.scheme == ContentResolver.SCHEME_FILE -> {
+                    val path = uri.path ?: return false
+                    File(path).let { it.exists() && it.canRead() }
+                }
+                uri.authority == MediaStore.AUTHORITY -> {
+                    if (hasAllFilesAccess() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        true
+                    } else {
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(BaseColumns._ID),
+                            null,
+                            null,
+                            null
+                        )?.use { it.moveToFirst() } ?: false
+                    }
+                }
+                uri.authority == "${context.packageName}.fileprovider" -> true
+                else -> {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+                }
             }
         } catch (_: Throwable) {
             false
@@ -178,4 +210,10 @@ class UriResolver(private val context: Context) {
             perm.uri == uri && perm.isWritePermission
         }
     }
+
+    fun hasNotificationPermission(): Boolean =
+        PdfNotificationHelper.hasNotificationPermission(context)
+
+    fun hasAllFilesAccess(): Boolean =
+        DeviceStoragePermissionHelper.hasAllFilesAccess(context)
 }

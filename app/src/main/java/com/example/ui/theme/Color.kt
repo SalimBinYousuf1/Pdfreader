@@ -163,6 +163,7 @@ object SaWLimColors {
         private set
 
     fun applyTheme(mode: AppThemeMode) {
+        if (currentMode == mode) return
         currentMode = mode
         currentPalette = when (mode) {
             AppThemeMode.LIGHT -> LightPalette

@@ -2,6 +2,5 @@
 <resources>
     <style name="Theme.SaWLim" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/sawlim_background</item>
-        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

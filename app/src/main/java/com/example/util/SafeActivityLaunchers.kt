@@ -1,18 +1,23 @@
 package com.example.util
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 
 /**
  * Safely invokes an [ActivityResultLauncher], preventing uncaught
@@ -111,8 +116,17 @@ fun safeStartActivity(
 
 object SafInitialUriHelper {
     /**
+     * Points [OpenDocumentTree] to the user's Documents directory where Android 11+
+     * keeps "Use this folder" enabled (Android 11+ disables folder-tree grant directly on root Download).
+     */
+    fun defaultBrowseFolderInitialUri(): Uri? = defaultDocumentsInitialUri()
+
+    @Deprecated("Android 11+ blocks OpenDocumentTree on Download root; returns Documents URI instead")
+    fun defaultDownloadsInitialUri(): Uri? = defaultDocumentsInitialUri()
+
+    /**
      * Points [OpenDocumentTree] directly to the user's Documents directory so Android 11+
-     * does not land on the restricted storage root where "Use this folder" is disabled.
+     * does not land on restricted directories where "Use this folder" is disabled.
      */
     fun defaultDocumentsInitialUri(): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
@@ -124,6 +138,49 @@ object SafInitialUriHelper {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    fun openAppPermissionSettings(context: Context): Boolean {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return safeStartActivity(context, intent)
+    }
+}
+
+object DeviceStoragePermissionHelper {
+    fun hasAllFilesAccess(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun usesSystemSettingsToggle(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    fun openAllFilesAccessSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.fromParts("package", context.packageName, null)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (safeStartActivity(context, appIntent)) return true
+
+            val allAppsIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (safeStartActivity(context, allAppsIntent)) return true
+        }
+        return SafInitialUriHelper.openAppPermissionSettings(context)
     }
 }
 
@@ -205,3 +262,6 @@ object BitmapDecodeUtils {
         }
     }
 }
+
+fun safeDecodeUri(encoded: String): String =
+    runCatching { Uri.decode(encoded) }.getOrDefault(encoded)

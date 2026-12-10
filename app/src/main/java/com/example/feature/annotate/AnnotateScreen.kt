@@ -120,6 +120,7 @@ import com.example.ui.components.StickyNoteBubble
 import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
+import com.example.util.safeDecodeUri
 import com.example.util.safeLaunch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -171,7 +172,7 @@ class AnnotateViewModel(
     private val pdfWriter: PdfWriter
 ) : ViewModel() {
 
-    val uriString: String = Uri.decode(encodedUri)
+    val uriString: String = safeDecodeUri(encodedUri)
     private val undoStack = ArrayDeque<List<StagedAnnotation>>()
     private val redoStack = ArrayDeque<List<StagedAnnotation>>()
     private var allPageSizes: List<PdfPageSize> = emptyList()

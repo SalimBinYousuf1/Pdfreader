@@ -1,6 +1,12 @@
 package com.example.navigation
 
+import android.Manifest
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,13 +18,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -60,10 +73,16 @@ import com.example.feature.viewer.ViewerRoute
 import com.example.feature.viewer.ViewerViewModel
 import com.example.ui.components.BottomNavTab
 import com.example.ui.components.rememberAnimationsEnabled
-import com.example.util.SafInitialUriHelper
+import com.example.util.AppLogger
+import com.example.util.DeviceStoragePermissionHelper
+import com.example.util.PdfNotificationHelper
 import com.example.util.safeLaunch
 import com.example.util.safeStartActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SaWLimNavHost(
@@ -78,15 +97,69 @@ fun SaWLimNavHost(
     val animationsEnabled = rememberAnimationsEnabled()
 
     val browseRootUri by container.preferences.browseRootUri.collectAsStateWithLifecycle(initialValue = null)
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val allowAccessSnackbarState = remember { SnackbarHostState() }
+    var awaitingAllFilesReturn by remember { mutableStateOf(false) }
 
     LaunchedEffect(browseRootUri) {
-        val root = browseRootUri
-        if (!root.isNullOrBlank()) {
-            runCatching { container.fileRepository.syncBrowseFolder(Uri.parse(root)) }
+        runCatching { container.fileRepository.syncAllAccessibleDocuments(browseRootUri) }
+    }
+
+    DisposableEffect(lifecycleOwner, browseRootUri) {
+        var mediaSyncJob: Job? = null
+        val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                mediaSyncJob?.cancel()
+                mediaSyncJob = scope.launch {
+                    delay(600L)
+                    runCatching { container.fileRepository.syncAllAccessibleDocuments(browseRootUri) }
+                }
+            }
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                MediaStore.Files.getContentUri("external"),
+                true,
+                contentObserver
+            )
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    runCatching { container.fileRepository.syncAllAccessibleDocuments(browseRootUri) }
+                }
+                if (awaitingAllFilesReturn) {
+                    awaitingAllFilesReturn = false
+                    if (DeviceStoragePermissionHelper.hasAllFilesAccess(context)) {
+                        scope.launch {
+                            container.preferences.setPermissionPromptDismissed(true)
+                        }
+                        if (navController.currentDestination?.hasRoute<AppRoute.AllowAccess>() == true) {
+                            runCatching {
+                                navController.navigate(AppRoute.AllSet) { launchSingleTop = true }
+                            }
+                        }
+                    } else {
+                        scope.launch {
+                            allowAccessSnackbarState.showSnackbar(
+                                context.getString(R.string.access_cancelled_hint)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            mediaSyncJob?.cancel()
+            runCatching { context.contentResolver.unregisterContentObserver(contentObserver) }
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
-    val allowAccessSnackbarState = remember { SnackbarHostState() }
+    var isHandlingExternalOpen by remember { mutableStateOf(false) }
 
     fun openFileItem(item: FileItem, popSplashToHome: Boolean = false) {
         val encoded = Uri.encode(item.uri)
@@ -97,48 +170,49 @@ fun SaWLimNavHost(
             DocType.Xlsx -> AppRoute.ToolFlow(ToolType.EXCEL_TO_PDF, preselectedEncodedUri = encoded)
             else -> AppRoute.Viewer(encoded)
         }
-        if (popSplashToHome) {
-            navController.navigate(AppRoute.Home) {
-                popUpTo(AppRoute.Splash) { inclusive = true }
+        runCatching {
+            if (popSplashToHome && navController.currentDestination?.hasRoute<AppRoute.Splash>() == true) {
+                navController.navigate(AppRoute.Home) {
+                    popUpTo(AppRoute.Splash) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+            navController.navigate(dest) {
                 launchSingleTop = true
             }
-            navController.navigate(dest)
-        } else {
-            navController.navigate(dest)
-        }
+        }.onFailure { AppLogger.e("openFileItem navigation failed", it) }
     }
 
-    fun openUriDirectly(uri: Uri, popSplashToHome: Boolean = false) {
-        scope.launch {
-            val item = container.fileRepository.importUri(uri, markOpened = true)
+    suspend fun openUriDirectly(uri: Uri, popSplashToHome: Boolean = false) {
+        val item = runCatching { container.fileRepository.importUri(uri, markOpened = true) }
+            .onFailure { AppLogger.e("importUri failed for $uri", it) }
+            .getOrNull()
+        withContext(Dispatchers.Main) {
             if (item != null) {
                 openFileItem(item, popSplashToHome = popSplashToHome)
             } else {
                 val viewerDest = AppRoute.Viewer(Uri.encode(uri.toString()))
-                if (popSplashToHome) {
-                    navController.navigate(AppRoute.Home) {
-                        popUpTo(AppRoute.Splash) { inclusive = true }
+                runCatching {
+                    if (popSplashToHome && navController.currentDestination?.hasRoute<AppRoute.Splash>() == true) {
+                        navController.navigate(AppRoute.Home) {
+                            popUpTo(AppRoute.Splash) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                    navController.navigate(viewerDest) {
                         launchSingleTop = true
                     }
-                }
-                navController.navigate(viewerDest)
+                }.onFailure { AppLogger.e("openUriDirectly fallback navigation failed", it) }
             }
-        }
-    }
-
-    LaunchedEffect(externalOpenUri) {
-        if (externalOpenUri != null) {
-            val onSplash = navController.currentBackStackEntry?.destination?.route
-                ?.contains("Splash") == true
-            openUriDirectly(externalOpenUri, popSplashToHome = onSplash)
-            onConsumedExternalUri()
         }
     }
 
     val devicePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) openUriDirectly(uri)
+        if (uri != null) {
+            scope.launch { openUriDirectly(uri) }
+        }
     }
 
     val onboardingMultiFilesLauncher = rememberLauncherForActivityResult(
@@ -149,7 +223,13 @@ fun SaWLimNavHost(
                 uris.forEach { uri ->
                     runCatching { container.fileRepository.importUri(uri, markOpened = false) }
                 }
-                navController.navigate(AppRoute.AllSet)
+                withContext(Dispatchers.Main) {
+                    if (navController.currentDestination?.hasRoute<AppRoute.AllowAccess>() == true) {
+                        runCatching {
+                            navController.navigate(AppRoute.AllSet) { launchSingleTop = true }
+                        }
+                    }
+                }
             }
         } else {
             scope.launch {
@@ -158,21 +238,76 @@ fun SaWLimNavHost(
         }
     }
 
-    val treeAccessLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            container.uriResolver.takePersistableTreePermission(treeUri)
+    val legacyReadStorageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted || DeviceStoragePermissionHelper.hasAllFilesAccess(context)) {
             scope.launch {
-                container.preferences.setBrowseRootUri(treeUri.toString())
-                container.fileRepository.syncBrowseFolder(treeUri)
+                container.preferences.setPermissionPromptDismissed(true)
+                runCatching { container.fileRepository.syncAllAccessibleDocuments(browseRootUri) }
             }
-            navController.navigate(AppRoute.AllSet)
+            if (navController.currentDestination?.hasRoute<AppRoute.AllowAccess>() == true) {
+                runCatching {
+                    navController.navigate(AppRoute.AllSet) { launchSingleTop = true }
+                }
+            }
         } else {
             scope.launch {
                 allowAccessSnackbarState.showSnackbar(context.getString(R.string.access_cancelled_hint))
             }
         }
+    }
+
+    fun requestOnboardingAllFilesAccess() {
+        if (DeviceStoragePermissionHelper.hasAllFilesAccess(context)) {
+            scope.launch {
+                container.preferences.setPermissionPromptDismissed(true)
+                runCatching { container.fileRepository.syncAllAccessibleDocuments(browseRootUri) }
+            }
+            if (navController.currentDestination?.hasRoute<AppRoute.AllowAccess>() == true) {
+                runCatching {
+                    navController.navigate(AppRoute.AllSet) { launchSingleTop = true }
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            awaitingAllFilesReturn = true
+            val opened = DeviceStoragePermissionHelper.openAllFilesAccessSettings(context)
+            if (!opened) {
+                awaitingAllFilesReturn = false
+                scope.launch {
+                    allowAccessSnackbarState.showSnackbar(context.getString(R.string.error_no_file_picker))
+                }
+            }
+        } else {
+            legacyReadStorageLauncher.safeLaunch(Manifest.permission.READ_EXTERNAL_STORAGE) {
+                scope.launch {
+                    allowAccessSnackbarState.showSnackbar(context.getString(R.string.access_cancelled_hint))
+                }
+            }
+        }
+    }
+
+    val onboardingNotificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        requestOnboardingAllFilesAccess()
+    }
+
+    fun navigateSafe(
+        route: AppRoute,
+        builder: androidx.navigation.NavOptionsBuilder.() -> Unit = { launchSingleTop = true }
+    ) {
+        runCatching {
+            navController.navigate(route, builder)
+        }.onFailure { AppLogger.e("Navigation failed for $route", it) }
+    }
+
+    fun popBackStackSafe() {
+        runCatching {
+            if (!navController.popBackStack()) {
+                navController.navigate(AppRoute.Home) { launchSingleTop = true }
+            }
+        }.onFailure { AppLogger.e("popBackStack failed", it) }
     }
 
     fun navigateBottomTab(tab: BottomNavTab) {
@@ -183,7 +318,7 @@ fun SaWLimNavHost(
             BottomNavTab.BOOKMARKS -> AppRoute.Bookmarks
             BottomNavTab.SETTINGS -> AppRoute.Settings
         }
-        navController.navigate(dest) {
+        navigateSafe(dest) {
             popUpTo(AppRoute.Home) { saveState = true }
             launchSingleTop = true
             restoreState = true
@@ -231,15 +366,25 @@ fun SaWLimNavHost(
         composable<AppRoute.Splash> {
             SplashScreen(
                 onboardingDone = onboardingDone,
-                hasPendingExternalUri = externalOpenUri != null,
+                hasPendingExternalUri = externalOpenUri != null || isHandlingExternalOpen,
                 onNavigateToHome = {
-                    navController.navigate(AppRoute.Home) {
-                        popUpTo(AppRoute.Splash) { inclusive = true }
+                    if (navController.currentDestination?.hasRoute<AppRoute.Splash>() == true) {
+                        runCatching {
+                            navController.navigate(AppRoute.Home) {
+                                popUpTo(AppRoute.Splash) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
                     }
                 },
                 onNavigateToOnboarding = {
-                    navController.navigate(AppRoute.Onboarding1) {
-                        popUpTo(AppRoute.Splash) { inclusive = true }
+                    if (navController.currentDestination?.hasRoute<AppRoute.Splash>() == true) {
+                        runCatching {
+                            navController.navigate(AppRoute.Onboarding1) {
+                                popUpTo(AppRoute.Splash) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
                     }
                 }
             )
@@ -247,15 +392,31 @@ fun SaWLimNavHost(
 
         composable<AppRoute.Onboarding1> {
             Onboarding1Screen(
-                onNext = { navController.navigate(AppRoute.Onboarding2) },
-                onSkip = { navController.navigate(AppRoute.AllowAccess) }
+                onNext = {
+                    if (navController.currentDestination?.hasRoute<AppRoute.Onboarding1>() == true) {
+                        runCatching { navController.navigate(AppRoute.Onboarding2) { launchSingleTop = true } }
+                    }
+                },
+                onSkip = {
+                    if (navController.currentDestination?.hasRoute<AppRoute.Onboarding1>() == true) {
+                        runCatching { navController.navigate(AppRoute.AllowAccess) { launchSingleTop = true } }
+                    }
+                }
             )
         }
 
         composable<AppRoute.Onboarding2> {
             Onboarding2Screen(
-                onGetStarted = { navController.navigate(AppRoute.AllowAccess) },
-                onSkip = { navController.navigate(AppRoute.AllowAccess) }
+                onGetStarted = {
+                    if (navController.currentDestination?.hasRoute<AppRoute.Onboarding2>() == true) {
+                        runCatching { navController.navigate(AppRoute.AllowAccess) { launchSingleTop = true } }
+                    }
+                },
+                onSkip = {
+                    if (navController.currentDestination?.hasRoute<AppRoute.Onboarding2>() == true) {
+                        runCatching { navController.navigate(AppRoute.AllowAccess) { launchSingleTop = true } }
+                    }
+                }
             )
         }
 
@@ -263,20 +424,17 @@ fun SaWLimNavHost(
             AllowAccessScreen(
                 snackbarHostState = allowAccessSnackbarState,
                 onAllowAccess = {
-                    val initialUri = SafInitialUriHelper.defaultDocumentsInitialUri()
-                    val launchedWithInitial = if (initialUri != null) {
-                        treeAccessLauncher.safeLaunch(initialUri)
-                    } else {
-                        false
-                    }
-                    if (!launchedWithInitial) {
-                        treeAccessLauncher.safeLaunch(null) {
-                            scope.launch {
-                                allowAccessSnackbarState.showSnackbar(
-                                    context.getString(R.string.error_no_file_picker)
-                                )
-                            }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !PdfNotificationHelper.hasNotificationPermission(context)
+                    ) {
+                        val requested = onboardingNotificationLauncher.safeLaunch(
+                            Manifest.permission.POST_NOTIFICATIONS
+                        )
+                        if (!requested) {
+                            requestOnboardingAllFilesAccess()
                         }
+                    } else {
+                        requestOnboardingAllFilesAccess()
                     }
                 },
                 onPickFilesDirectly = {
@@ -297,7 +455,7 @@ fun SaWLimNavHost(
                         }
                     }
                 },
-                onContinue = { navController.navigate(AppRoute.AllSet) }
+                onContinue = { navigateSafe(AppRoute.AllSet) }
             )
         }
 
@@ -306,9 +464,13 @@ fun SaWLimNavHost(
                 onFinish = {
                     scope.launch {
                         container.preferences.setOnboardingDone(true)
-                        navController.navigate(AppRoute.Home) {
-                            popUpTo(navController.graph.id) { inclusive = true }
-                            launchSingleTop = true
+                        withContext(Dispatchers.Main) {
+                            runCatching {
+                                navController.navigate(AppRoute.Home) {
+                                    popUpTo(navController.graph.id) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }.onFailure { AppLogger.e("AllSet finish navigation failed", it) }
                         }
                     }
                 }
@@ -321,14 +483,14 @@ fun SaWLimNavHost(
                 viewModel = vm,
                 onOpenFile = { file -> openFileItem(file) },
                 onNavigateToFiles = { focusSearch ->
-                    navController.navigate(AppRoute.Files(focusSearch = focusSearch)) {
+                    navigateSafe(AppRoute.Files(focusSearch = focusSearch)) {
                         popUpTo(AppRoute.Home) { saveState = true }
                         launchSingleTop = true
                     }
                 },
                 onNavigateToTools = { navigateBottomTab(BottomNavTab.TOOLS) },
-                onNavigateToTextDocs = { navController.navigate(AppRoute.TextFiles) },
-                onNavigateToMoreTools = { navController.navigate(AppRoute.MoreFilesTools) },
+                onNavigateToTextDocs = { navigateSafe(AppRoute.TextFiles) },
+                onNavigateToMoreTools = { navigateSafe(AppRoute.MoreFilesTools) },
                 onOpenDevicePicker = {
                     devicePickerLauncher.safeLaunch(
                         arrayOf(
@@ -354,7 +516,7 @@ fun SaWLimNavHost(
                 viewModel = vm,
                 focusSearch = route.focusSearch,
                 onOpenFile = { file -> openFileItem(file) },
-                onOpenPdfMaker = { navController.navigate(AppRoute.PdfMaker) },
+                onOpenPdfMaker = { navigateSafe(AppRoute.PdfMaker) },
                 onSelectBottomTab = ::navigateBottomTab
             )
         }
@@ -362,12 +524,10 @@ fun SaWLimNavHost(
         composable<AppRoute.Tools> {
             ToolsScreen(
                 onClose = {
-                    if (!navController.popBackStack()) {
-                        navigateBottomTab(BottomNavTab.HOME)
-                    }
+                    popBackStackSafe()
                 },
-                onOpenPdfMaker = { navController.navigate(AppRoute.PdfMaker) },
-                onSelectTool = { tool -> navController.navigate(AppRoute.ToolFlow(tool)) },
+                onOpenPdfMaker = { navigateSafe(AppRoute.PdfMaker) },
+                onSelectTool = { tool -> navigateSafe(AppRoute.ToolFlow(tool)) },
                 onSelectBottomTab = ::navigateBottomTab
             )
         }
@@ -377,7 +537,7 @@ fun SaWLimNavHost(
             BookmarksRoute(
                 viewModel = vm,
                 onOpenBookmark = { uri, page ->
-                    navController.navigate(AppRoute.Viewer(Uri.encode(uri), initialPage = page))
+                    navigateSafe(AppRoute.Viewer(Uri.encode(uri), initialPage = page))
                 },
                 onSelectBottomTab = ::navigateBottomTab
             )
@@ -398,9 +558,9 @@ fun SaWLimNavHost(
             )
             ViewerRoute(
                 viewModel = vm,
-                onBack = { navController.popBackStack() },
-                onOpenEdit = { uri -> navController.navigate(AppRoute.EditPdf(Uri.encode(uri))) },
-                onOpenAnnotate = { uri -> navController.navigate(AppRoute.Annotate(Uri.encode(uri))) }
+                onBack = { popBackStackSafe() },
+                onOpenEdit = { uri -> navigateSafe(AppRoute.EditPdf(Uri.encode(uri))) },
+                onOpenAnnotate = { uri -> navigateSafe(AppRoute.Annotate(Uri.encode(uri))) }
             )
         }
 
@@ -411,10 +571,10 @@ fun SaWLimNavHost(
             )
             EditPdfRoute(
                 viewModel = vm,
-                onBack = { navController.popBackStack() },
-                onSavedAndReturn = { navController.popBackStack() },
+                onBack = { popBackStackSafe() },
+                onSavedAndReturn = { popBackStackSafe() },
                 onOpenAnnotate = {
-                    navController.navigate(AppRoute.Annotate(route.encodedUri))
+                    navigateSafe(AppRoute.Annotate(route.encodedUri))
                 }
             )
         }
@@ -426,15 +586,15 @@ fun SaWLimNavHost(
             )
             AnnotateRoute(
                 viewModel = vm,
-                onBack = { navController.popBackStack() }
+                onBack = { popBackStackSafe() }
             )
         }
 
         composable<AppRoute.TextFiles> {
             TextFilesRoute(
-                onBack = { navController.popBackStack() },
-                onPickedFile = { uri -> openUriDirectly(uri) },
-                onNavigateToMoreTools = { navController.navigate(AppRoute.MoreFilesTools) }
+                onBack = { popBackStackSafe() },
+                onPickedFile = { uri -> scope.launch { openUriDirectly(uri) } },
+                onNavigateToMoreTools = { navigateSafe(AppRoute.MoreFilesTools) }
             )
         }
 
@@ -445,16 +605,16 @@ fun SaWLimNavHost(
             )
             TextViewerRoute(
                 viewModel = vm,
-                onBack = { navController.popBackStack() }
+                onBack = { popBackStackSafe() }
             )
         }
 
         composable<AppRoute.MoreFilesTools> {
             MoreFilesToolsScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { popBackStackSafe() },
                 onSeeAllTools = { navigateBottomTab(BottomNavTab.TOOLS) },
-                onSelectTool = { tool -> navController.navigate(AppRoute.ToolFlow(tool)) },
-                onPickedCloudFile = { uri -> openUriDirectly(uri) },
+                onSelectTool = { tool -> navigateSafe(AppRoute.ToolFlow(tool)) },
+                onPickedCloudFile = { uri -> scope.launch { openUriDirectly(uri) } },
                 onSharePickedFile = { uri ->
                     val item = container.fileRepository.importUri(uri, markOpened = false)
                     val intent = container.shareHelper.buildShareIntent(
@@ -464,7 +624,7 @@ fun SaWLimNavHost(
                     )
                     if (intent != null) safeStartActivity(context, intent) else false
                 },
-                onOpenPremium = { navController.navigate(AppRoute.Premium) },
+                onOpenPremium = { navigateSafe(AppRoute.Premium) },
                 onSelectBottomTab = ::navigateBottomTab
             )
         }
@@ -476,12 +636,12 @@ fun SaWLimNavHost(
             )
             ToolFlowRoute(
                 viewModel = vm,
-                onBack = { navController.popBackStack() },
+                onBack = { popBackStackSafe() },
                 onOpenPdf = { uriStr ->
-                    navController.navigate(AppRoute.Viewer(Uri.encode(uriStr)))
+                    navigateSafe(AppRoute.Viewer(Uri.encode(uriStr)))
                 },
                 onOpenDocx = { uriStr ->
-                    navController.navigate(AppRoute.TextViewer(Uri.encode(uriStr), isDocx = true))
+                    navigateSafe(AppRoute.TextViewer(Uri.encode(uriStr), isDocx = true))
                 }
             )
         }
@@ -490,22 +650,41 @@ fun SaWLimNavHost(
             val vm: PdfMakerViewModel = viewModel(factory = PdfMakerViewModel.Factory(container))
             PdfMakerRoute(
                 viewModel = vm,
-                onBack = { navController.popBackStack() },
+                onBack = { popBackStackSafe() },
                 onCreatedAndOpenViewer = { item ->
-                    navController.navigate(AppRoute.Viewer(Uri.encode(item.uri))) {
-                        popUpTo(AppRoute.PdfMaker) { inclusive = true }
+                    navigateSafe(AppRoute.Viewer(Uri.encode(item.uri))) {
+                        if (navController.currentDestination?.hasRoute<AppRoute.PdfMaker>() == true) {
+                            popUpTo(AppRoute.PdfMaker) { inclusive = true }
+                        }
+                        launchSingleTop = true
                     }
                 },
                 onCreatedAndOpenEditor = { item ->
-                    navController.navigate(AppRoute.EditPdf(Uri.encode(item.uri))) {
-                        popUpTo(AppRoute.PdfMaker) { inclusive = true }
+                    navigateSafe(AppRoute.EditPdf(Uri.encode(item.uri))) {
+                        if (navController.currentDestination?.hasRoute<AppRoute.PdfMaker>() == true) {
+                            popUpTo(AppRoute.PdfMaker) { inclusive = true }
+                        }
+                        launchSingleTop = true
                     }
                 }
             )
         }
 
         composable<AppRoute.Premium> {
-            PremiumScreen(onBack = { navController.popBackStack() })
+            PremiumScreen(onBack = { popBackStackSafe() })
+        }
+    }
+
+    LaunchedEffect(externalOpenUri) {
+        if (externalOpenUri != null) {
+            isHandlingExternalOpen = true
+            try {
+                val onSplash = navController.currentDestination?.hasRoute<AppRoute.Splash>() == true
+                openUriDirectly(externalOpenUri, popSplashToHome = onSplash)
+            } finally {
+                isHandlingExternalOpen = false
+                onConsumedExternalUri()
+            }
         }
     }
 }

@@ -1,6 +1,10 @@
 package com.example.feature.home
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -27,24 +31,33 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +71,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -69,14 +83,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.R
 import com.example.data.prefs.AppPreferences
 import com.example.data.repository.FileRepository
+import com.example.data.saf.UriResolver
 import com.example.domain.model.DocType
 import com.example.domain.model.FileItem
 import com.example.pdf.ShareHelper
@@ -90,6 +108,7 @@ import com.example.ui.components.EmptyState
 import com.example.ui.components.FileInfoDialog
 import com.example.ui.components.FileKebabMenu
 import com.example.ui.components.FileRow
+import com.example.ui.components.GradientButton
 import com.example.ui.components.KebabMenuItem
 import com.example.ui.components.PdfIconTile
 import com.example.ui.components.RenameFileDialog
@@ -102,7 +121,11 @@ import com.example.ui.theme.SaWLimTextStyles
 import com.example.ui.theme.SaWLimTheme
 import com.example.ui.theme.tactileInset
 import com.example.ui.theme.tactileRaised
+import com.example.util.DeviceStoragePermissionHelper
+import com.example.util.PdfNotificationHelper
+import com.example.util.safeLaunch
 import com.example.util.safeStartActivity
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -114,31 +137,60 @@ data class HomeUiState(
     val userName: String = AppPreferences.DEFAULT_USER_NAME,
     val recentFiles: List<FileItem> = emptyList(),
     val hasAnyFiles: Boolean = false,
+    val hasConnectedFolder: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
+    val showAutoReadPermissionDialog: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.LIGHT
 )
 
 class HomeViewModel(
     private val fileRepository: FileRepository,
     private val preferences: AppPreferences,
+    private val uriResolver: UriResolver,
     private val shareHelper: ShareHelper
 ) : ViewModel() {
 
+    private val grantRefreshTick = MutableStateFlow(0)
+    private val forceShowDialog = MutableStateFlow(false)
+
     val uiState: StateFlow<HomeUiState> = combine(
-        preferences.userName,
-        fileRepository.observeRecent(),
-        fileRepository.observeAll(),
-        preferences.themeMode
-    ) { name, recent, all, theme ->
-        val topThree = if (recent.isNotEmpty()) {
-            recent.take(3)
-        } else {
-            all.sortedByDescending { it.lastModified }.take(3)
+        combine(
+            preferences.userName,
+            fileRepository.observeRecent(),
+            fileRepository.observeAll(),
+            preferences.themeMode
+        ) { name, recent, all, theme ->
+            val topThree = if (recent.isNotEmpty()) {
+                recent.take(3)
+            } else {
+                all.sortedByDescending { it.lastModified }.take(3)
+            }
+            HomeUiState(
+                userName = name,
+                recentFiles = topThree,
+                hasAnyFiles = all.isNotEmpty(),
+                themeMode = theme
+            )
+        },
+        combine(
+            preferences.browseRootUri,
+            preferences.permissionPromptDismissed,
+            preferences.onboardingDone,
+            grantRefreshTick,
+            forceShowDialog
+        ) { root, dismissed, onboardingDone, _, forceDialog ->
+            val hasFilesAccess = uriResolver.hasAllFilesAccess() ||
+                fileRepository.getConnectedFolders(root).any { it.canRead }
+            val hasNotifs = uriResolver.hasNotificationPermission()
+            val needsAny = !hasFilesAccess || !hasNotifs
+            val showDialog = forceDialog || (onboardingDone && !dismissed && needsAny)
+            arrayOf(hasFilesAccess, hasNotifs, showDialog)
         }
-        HomeUiState(
-            userName = name,
-            recentFiles = topThree,
-            hasAnyFiles = all.isNotEmpty(),
-            themeMode = theme
+    ) { partial, perms ->
+        partial.copy(
+            hasConnectedFolder = perms[0],
+            hasNotificationPermission = perms[1],
+            showAutoReadPermissionDialog = perms[2]
         )
     }.stateIn(
         scope = viewModelScope,
@@ -150,6 +202,55 @@ class HomeViewModel(
         val current = uiState.value.themeMode
         val next = if (forward) current.next() else current.previous()
         viewModelScope.launch { preferences.setThemeMode(next) }
+    }
+
+    fun refreshPermissions() {
+        grantRefreshTick.value += 1
+        if (uriResolver.hasAllFilesAccess()) {
+            forceShowDialog.value = false
+            viewModelScope.launch {
+                preferences.setPermissionPromptDismissed(true)
+                fileRepository.syncAllAccessibleDocuments(null)
+            }
+        }
+    }
+
+    fun reopenPermissionPrompt() {
+        forceShowDialog.value = true
+    }
+
+    fun scanAllAccessibleFiles(onComplete: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            if (uriResolver.hasAllFilesAccess()) {
+                preferences.setPermissionPromptDismissed(true)
+                forceShowDialog.value = false
+            }
+            grantRefreshTick.value += 1
+            val count = fileRepository.syncAllAccessibleDocuments(null)
+            onComplete(count)
+        }
+    }
+
+    fun importMultipleFiles(uris: List<Uri>, onComplete: (Int) -> Unit) {
+        viewModelScope.launch {
+            var count = 0
+            uris.forEach { uri ->
+                if (fileRepository.importUri(uri, markOpened = false) != null) {
+                    count++
+                }
+            }
+            preferences.setPermissionPromptDismissed(true)
+            forceShowDialog.value = false
+            grantRefreshTick.value += 1
+            onComplete(count)
+        }
+    }
+
+    fun dismissPermissionPrompt() {
+        forceShowDialog.value = false
+        viewModelScope.launch {
+            preferences.setPermissionPromptDismissed(true)
+        }
     }
 
     fun toggleFavorite(uri: String) {
@@ -183,6 +284,7 @@ class HomeViewModel(
             return HomeViewModel(
                 fileRepository = container.fileRepository,
                 preferences = container.preferences,
+                uriResolver = container.uriResolver,
                 shareHelper = container.shareHelper
             ) as T
         }
@@ -202,8 +304,110 @@ fun HomeRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    var launchStorageAfterNotification by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.scanAllAccessibleFiles { count ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.folder_scan_complete, count))
+                }
+            }
+        } else {
+            viewModel.refreshPermissions()
+        }
+    }
+
+    val multiFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importMultipleFiles(uris) { count ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.folder_scan_complete, count))
+                }
+            }
+        }
+    }
+
+    fun launchRequestAllFilesAccess() {
+        if (DeviceStoragePermissionHelper.hasAllFilesAccess(context)) {
+            viewModel.scanAllAccessibleFiles { count ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.folder_scan_complete, count))
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!DeviceStoragePermissionHelper.openAllFilesAccessSettings(context)) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker))
+                }
+            }
+        } else {
+            legacyStoragePermissionLauncher.safeLaunch(Manifest.permission.READ_EXTERNAL_STORAGE) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker))
+                }
+            }
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshPermissions()
+        if (launchStorageAfterNotification) {
+            launchStorageAfterNotification = false
+            launchRequestAllFilesAccess()
+        }
+    }
+
+    fun launchAllowAllPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !PdfNotificationHelper.hasNotificationPermission(context)
+        ) {
+            launchStorageAfterNotification = !state.hasConnectedFolder
+            val requested = notificationPermissionLauncher.safeLaunch(Manifest.permission.POST_NOTIFICATIONS)
+            if (!requested) {
+                launchStorageAfterNotification = false
+                launchRequestAllFilesAccess()
+            }
+        } else {
+            launchRequestAllFilesAccess()
+        }
+    }
+
+    fun launchManualFilePicker() {
+        multiFilesLauncher.safeLaunch(
+            arrayOf(
+                DocType.Pdf.mimeType,
+                "application/x-pdf",
+                DocType.Txt.mimeType,
+                DocType.Docx.mimeType,
+                DocType.Xlsx.mimeType,
+                DocType.Pptx.mimeType
+            )
+        ) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker))
+            }
+        }
+    }
 
     HomeScreen(
         state = state,
@@ -211,6 +415,11 @@ fun HomeRoute(
         onSwipeTheme = viewModel::cycleTheme,
         onSearchClick = { onNavigateToFiles(true) },
         onOpenDevicePicker = onOpenDevicePicker,
+        onOpenPermissionsPrompt = viewModel::reopenPermissionPrompt,
+        onAllowAllPermissions = ::launchAllowAllPermissions,
+        onGrantDownloadsAccess = ::launchRequestAllFilesAccess,
+        onPickDownloadsFiles = ::launchManualFilePicker,
+        onDismissPermissionPrompt = viewModel::dismissPermissionPrompt,
         onNavigateToTextDocs = onNavigateToTextDocs,
         onNavigateToMoreTools = onNavigateToMoreTools,
         onPromoClick = onNavigateToTools,
@@ -258,6 +467,11 @@ fun HomeScreen(
     onSwipeTheme: (forward: Boolean) -> Unit,
     onSearchClick: () -> Unit,
     onOpenDevicePicker: () -> Unit,
+    onOpenPermissionsPrompt: () -> Unit = {},
+    onAllowAllPermissions: () -> Unit = {},
+    onGrantDownloadsAccess: () -> Unit = {},
+    onPickDownloadsFiles: () -> Unit = {},
+    onDismissPermissionPrompt: () -> Unit = {},
     onNavigateToTextDocs: () -> Unit,
     onNavigateToMoreTools: () -> Unit,
     onPromoClick: () -> Unit,
@@ -420,9 +634,46 @@ fun HomeScreen(
                     HomePromoBanner(onClick = onPromoClick)
                 }
 
+                if (!state.hasConnectedFolder || !state.hasNotificationPermission) {
+                    item {
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tactileRaised(cornerRadius = 18.dp, elevation = 6.dp)
+                                .clickable(onClick = onOpenPermissionsPrompt)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("home_grant_folder_card"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.VerifiedUser,
+                                contentDescription = null,
+                                tint = SaWLimColors.GradientEnd,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.home_auto_read_banner_title),
+                                    style = SaWLimTextStyles.CardTitle
+                                )
+                                Text(
+                                    text = stringResource(R.string.home_auto_read_banner_body),
+                                    style = SaWLimTextStyles.Caption
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.action_grant_access),
+                                style = SaWLimTextStyles.ActionLink
+                            )
+                        }
+                    }
+                }
+
                 // Section header
                 item {
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(24.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -461,9 +712,17 @@ fun HomeScreen(
                         EmptyState(
                             illustration = { EmptyFilesIllustration() },
                             title = stringResource(R.string.empty_home_title),
-                            body = stringResource(R.string.empty_home_body),
-                            actionLabel = stringResource(R.string.action_open_file),
-                            onAction = onOpenDevicePicker
+                            body = if (!state.hasConnectedFolder) {
+                                stringResource(R.string.home_auto_read_banner_body)
+                            } else {
+                                stringResource(R.string.empty_home_body)
+                            },
+                            actionLabel = if (!state.hasConnectedFolder) {
+                                stringResource(R.string.action_grant_access)
+                            } else {
+                                stringResource(R.string.action_open_file)
+                            },
+                            onAction = if (!state.hasConnectedFolder) onOpenPermissionsPrompt else onOpenDevicePicker
                         )
                     }
                 } else {
@@ -522,6 +781,130 @@ fun HomeScreen(
 
     infoTarget?.let { target ->
         FileInfoDialog(file = target, onDismiss = { infoTarget = null })
+    }
+
+    if (state.showAutoReadPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = onDismissPermissionPrompt,
+            shape = RoundedCornerShape(SaWLimDimens.CardRadius),
+            containerColor = SaWLimColors.Surface,
+            modifier = Modifier.testTag("auto_read_permission_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.VerifiedUser,
+                    contentDescription = null,
+                    tint = SaWLimColors.GradientEnd
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.permissions_prompt_title),
+                    style = SaWLimTextStyles.SectionTitle
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.permissions_prompt_body),
+                        style = SaWLimTextStyles.Body
+                    )
+                    PermissionDialogStatusRow(
+                        icon = Icons.Outlined.NotificationsNone,
+                        title = stringResource(R.string.permissions_notif_title),
+                        granted = state.hasNotificationPermission
+                    )
+                    PermissionDialogStatusRow(
+                        icon = Icons.Outlined.FolderOpen,
+                        title = stringResource(R.string.permissions_folder_access_title),
+                        granted = state.hasConnectedFolder
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    GradientButton(
+                        text = stringResource(R.string.permissions_prompt_allow_all),
+                        onClick = onAllowAllPermissions,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "dialog_allow_all_btn"
+                    )
+                    OutlinedButton(
+                        onClick = onGrantDownloadsAccess,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("dialog_allow_downloads_btn")
+                    ) {
+                        Text(stringResource(R.string.permissions_prompt_allow_downloads))
+                    }
+                    OutlinedButton(
+                        onClick = onPickDownloadsFiles,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("dialog_choose_folder_btn")
+                    ) {
+                        Text(stringResource(R.string.permissions_prompt_choose_folder))
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissPermissionPrompt,
+                    modifier = Modifier.testTag("dialog_not_now_btn")
+                ) {
+                    Text(stringResource(R.string.action_not_now), style = SaWLimTextStyles.Body)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PermissionDialogStatusRow(
+    icon: ImageVector,
+    title: String,
+    granted: Boolean
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tactileInset(cornerRadius = 12.dp, depth = 3.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (granted) Icons.Outlined.CheckCircle else icon,
+                contentDescription = null,
+                tint = if (granted) SaWLimColors.RotateGreen else SaWLimColors.GradientEnd,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = title,
+                style = SaWLimTextStyles.Caption.copy(
+                    color = SaWLimColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
+        Text(
+            text = stringResource(
+                if (granted) R.string.permissions_status_granted else R.string.permissions_status_needed
+            ),
+            style = SaWLimTextStyles.Caption.copy(
+                color = if (granted) SaWLimColors.RotateGreen else SaWLimColors.GradientEnd,
+                fontWeight = FontWeight.Bold
+            )
+        )
     }
 }
 

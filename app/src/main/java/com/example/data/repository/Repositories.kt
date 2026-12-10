@@ -1,9 +1,14 @@
 package com.example.data.repository
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.AnnotationDao
 import com.example.data.local.AnnotationEntity
@@ -91,16 +96,317 @@ class FileRepository(
         entity.toDomain(uriResolver.isUriAccessible(uriStr))
     }
 
-    suspend fun syncBrowseFolder(treeUri: Uri, maxFiles: Int = 250): Int = withContext(Dispatchers.IO) {
+    data class ConnectedFolderInfo(
+        val uri: String,
+        val displayName: String,
+        val canRead: Boolean,
+        val canWrite: Boolean
+    )
+
+    fun getConnectedFolders(extraTreeUri: String? = null): List<ConnectedFolderInfo> {
+        val result = linkedMapOf<String, ConnectedFolderInfo>()
+        runCatching {
+            context.contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission }
+                .forEach { perm ->
+                    val uriStr = perm.uri.toString()
+                    val isTree = runCatching { DocumentsContract.isTreeUri(perm.uri) }.getOrDefault(false) ||
+                        uriStr.contains("/tree/")
+                    if (isTree) {
+                        val doc = runCatching { DocumentFile.fromTreeUri(context, perm.uri) }.getOrNull()
+                        val fallbackLabel = perm.uri.lastPathSegment
+                            ?.substringAfterLast(':')
+                            ?.substringAfterLast('/')
+                            ?.ifBlank { null }
+                            ?: "Folder"
+                        result[uriStr] = ConnectedFolderInfo(
+                            uri = uriStr,
+                            displayName = doc?.name?.takeIf { it.isNotBlank() } ?: fallbackLabel,
+                            canRead = doc?.canRead() ?: false,
+                            canWrite = perm.isWritePermission && (doc?.canWrite() ?: false)
+                        )
+                    }
+                }
+        }
+        if (!extraTreeUri.isNullOrBlank() && !result.containsKey(extraTreeUri)) {
+            val parsed = runCatching { Uri.parse(extraTreeUri) }.getOrNull()
+            if (parsed != null) {
+                val doc = runCatching { DocumentFile.fromTreeUri(context, parsed) }.getOrNull()
+                if (doc != null && doc.canRead()) {
+                    result[extraTreeUri] = ConnectedFolderInfo(
+                        uri = extraTreeUri,
+                        displayName = doc.name?.takeIf { it.isNotBlank() }
+                            ?: parsed.lastPathSegment?.substringAfterLast(':')?.ifBlank { null }
+                            ?: "Folder",
+                        canRead = true,
+                        canWrite = doc.canWrite()
+                    )
+                }
+            }
+        }
+        return result.values.toList()
+    }
+
+    fun disconnectFolder(treeUri: Uri) {
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+    }
+
+    suspend fun syncAllAccessibleDocuments(extraTreeUri: String? = null): Int = withContext(Dispatchers.IO) {
+        var total = 0
+        val seenPaths = HashSet<String>()
+
+        // Prune deleted local file:// entries so removed PDFs vanish automatically
+        runCatching {
+            val allExisting = documentDao.getAllOnce()
+            allExisting.forEach { entity ->
+                val uri = Uri.parse(entity.uri)
+                if (uri.scheme == ContentResolver.SCHEME_FILE) {
+                    val path = uri.path
+                    if (path != null && !File(path).exists()) {
+                        documentDao.deleteByUri(entity.uri)
+                    }
+                }
+            }
+        }
+
+        total += syncAppExportsDirectory(seenPaths)
+
+        if (uriResolver.hasAllFilesAccess()) {
+            total += syncSharedStorageFilesystem(seenPaths, maxFiles = 500)
+        } else {
+            val folders = getConnectedFolders(extraTreeUri)
+            folders.filter { it.canRead }.forEach { folder ->
+                total += syncBrowseFolder(Uri.parse(folder.uri), maxFiles = 400)
+            }
+        }
+
+        total += syncReadableMediaStorePdfs(seenPaths, maxFiles = 250)
+        total
+    }
+
+    private suspend fun syncAppExportsDirectory(seenPaths: MutableSet<String>): Int {
+        var count = 0
+        runCatching {
+            val exportsDir = File(context.filesDir, "exports")
+            if (!exportsDir.exists()) return 0
+            val supportedExtensions = setOf("pdf", "txt", "docx", "xlsx", "pptx")
+            val files = exportsDir.listFiles().orEmpty()
+            for (file in files) {
+                if (!file.isFile) continue
+                val ext = file.extension.lowercase()
+                if (ext !in supportedExtensions) continue
+                seenPaths.add(file.absolutePath.lowercase())
+                if (upsertLocalFile(file, forceRefreshMetadata = false)) {
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
+    private suspend fun syncSharedStorageFilesystem(
+        seenPaths: MutableSet<String>,
+        maxFiles: Int = 500
+    ): Int {
+        var count = 0
+        runCatching {
+            @Suppress("DEPRECATION")
+            val root = Environment.getExternalStorageDirectory() ?: return 0
+            if (!root.exists() || !root.canRead()) return 0
+
+            val supportedExtensions = setOf("pdf", "txt", "docx", "xlsx", "pptx")
+            val discovered = ArrayList<File>(128)
+            val queue = ArrayDeque<Pair<File, Int>>()
+            queue.add(root to 0)
+
+            while (queue.isNotEmpty() && discovered.size < maxFiles * 2) {
+                val (dir, depth) = queue.removeFirst()
+                val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+                // Prioritize user-facing folders at root level first
+                val ordered = if (depth == 0) {
+                    val priority = mapOf("download" to 0, "downloads" to 0, "documents" to 1, "whatsapp" to 2, "telegram" to 3)
+                    children.sortedBy { priority[it.name.lowercase()] ?: 10 }
+                } else {
+                    children.asList()
+                }
+                for (child in ordered) {
+                    val name = child.name
+                    if (name.startsWith(".")) continue
+                    if (child.isDirectory) {
+                        val lower = name.lowercase()
+                        val rel = child.absolutePath.lowercase()
+                        if (rel.endsWith("/android/data") || rel.endsWith("/android/obb") || lower == "cache") {
+                            continue
+                        }
+                        if (depth < 6) {
+                            queue.add(child to depth + 1)
+                        }
+                    } else if (child.isFile) {
+                        val ext = child.extension.lowercase()
+                        if (ext in supportedExtensions) {
+                            discovered.add(child)
+                        }
+                    }
+                }
+            }
+
+            discovered.sortByDescending { it.lastModified() }
+            for (file in discovered.take(maxFiles)) {
+                seenPaths.add(file.absolutePath.lowercase())
+                if (upsertLocalFile(file, forceRefreshMetadata = false)) {
+                    count++
+                }
+            }
+        }.onFailure {
+            AppLogger.e("Failed scanning shared storage filesystem", it)
+        }
+        return count
+    }
+
+    private suspend fun upsertLocalFile(file: File, forceRefreshMetadata: Boolean): Boolean {
+        val uri = Uri.fromFile(file)
+        val uriStr = uri.toString()
+        val existing = documentDao.getByUri(uriStr)
+        val docType = DocType.fromMimeAndName(null, file.name)
+        val size = file.length().coerceAtLeast(0L)
+        val mod = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+        if (existing == null) {
+            val pageCount = if (docType == DocType.Pdf) {
+                metadataReader.readMetadata(uri)?.pageCount
+            } else null
+            documentDao.upsert(
+                DocumentEntity(
+                    uri = uriStr,
+                    displayName = file.name,
+                    sizeBytes = size,
+                    lastModified = mod,
+                    lastOpened = null,
+                    isFavorite = false,
+                    pageCount = pageCount,
+                    mimeType = docType.mimeType,
+                    addedAt = System.currentTimeMillis()
+                )
+            )
+            return true
+        } else if (forceRefreshMetadata || existing.sizeBytes != size || existing.lastModified != mod) {
+            val pageCount = if (docType == DocType.Pdf) {
+                metadataReader.readMetadata(uri)?.pageCount ?: existing.pageCount
+            } else existing.pageCount
+            documentDao.upsert(
+                existing.copy(
+                    displayName = file.name,
+                    sizeBytes = size,
+                    lastModified = mod,
+                    pageCount = pageCount,
+                    mimeType = docType.mimeType
+                )
+            )
+        }
+        return true
+    }
+
+    private suspend fun syncReadableMediaStorePdfs(
+        seenPaths: MutableSet<String>,
+        maxFiles: Int = 250
+    ): Int {
+        var count = 0
+        val hasFullAccess = uriResolver.hasAllFilesAccess()
+        runCatching {
+            val collection = if (hasFullAccess || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                MediaStore.Files.getContentUri("external")
+            } else {
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            }
+            @Suppress("DEPRECATION")
+            val projection = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.MediaColumns.DATA
+            )
+            val selection =
+                "${MediaStore.MediaColumns.MIME_TYPE} = ? OR ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("application/pdf", "%.pdf")
+            val sortOrder = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+            context.contentResolver.query(collection, projection, selection, args, sortOrder)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val modCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                @Suppress("DEPRECATION")
+                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                while (cursor.moveToNext() && count < maxFiles) {
+                    if (idCol < 0) break
+                    val filePath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    if (!filePath.isNullOrBlank() && seenPaths.contains(filePath.lowercase())) {
+                        continue
+                    }
+                    val id = cursor.getLong(idCol)
+                    val contentUri = ContentUris.withAppendedId(collection, id)
+                    if (!uriResolver.isUriAccessible(contentUri.toString())) continue
+                    val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else "Document.pdf"
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                    val modSec = if (modCol >= 0) cursor.getLong(modCol) else 0L
+                    val modMs = if (modSec > 0L) modSec * 1000L else System.currentTimeMillis()
+                    val uriStr = contentUri.toString()
+                    val existing = documentDao.getByUri(uriStr)
+                    if (existing == null) {
+                        val pageCount = metadataReader.readMetadata(contentUri)?.pageCount
+                        documentDao.upsert(
+                            DocumentEntity(
+                                uri = uriStr,
+                                displayName = name.ifBlank { "Document.pdf" },
+                                sizeBytes = size,
+                                lastModified = modMs,
+                                lastOpened = null,
+                                isFavorite = false,
+                                pageCount = pageCount,
+                                mimeType = DocType.Pdf.mimeType,
+                                addedAt = System.currentTimeMillis()
+                            )
+                        )
+                    } else if (existing.sizeBytes != size || existing.lastModified != modMs) {
+                        documentDao.upsert(
+                            existing.copy(
+                                displayName = name.ifBlank { existing.displayName },
+                                sizeBytes = if (size > 0L) size else existing.sizeBytes,
+                                lastModified = modMs
+                            )
+                        )
+                    }
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
+    suspend fun syncBrowseFolder(treeUri: Uri, maxFiles: Int = 400): Int = withContext(Dispatchers.IO) {
         try {
             val root = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext 0
             if (!root.canRead()) return@withContext 0
 
             val supportedExtensions = setOf("pdf", "txt", "docx", "xlsx", "pptx")
             var importedCount = 0
+            val visitedDirs = HashSet<String>()
 
             suspend fun scanDir(dir: DocumentFile, depth: Int) {
                 if (importedCount >= maxFiles) return
+                val dirKey = dir.uri.toString()
+                if (!visitedDirs.add(dirKey)) return
                 val children = try {
                     dir.listFiles()
                 } catch (_: Throwable) {
@@ -109,7 +415,7 @@ class FileRepository(
                 for (child in children) {
                     if (importedCount >= maxFiles) break
                     if (child.isDirectory) {
-                        if (depth < 1) scanDir(child, depth + 1)
+                        if (depth < 3) scanDir(child, depth + 1)
                     } else if (child.isFile) {
                         val name = child.name.orEmpty()
                         val ext = name.substringAfterLast('.', "").lowercase()
@@ -199,8 +505,9 @@ class FileRepository(
         var renamedOnDevice = false
         var newUriString = uriString
 
-        if (uri.scheme == ContentResolver.SCHEME_FILE && uri.path != null) {
-            val file = File(uri.path!!)
+        val filePath = uri.path
+        if (uri.scheme == ContentResolver.SCHEME_FILE && filePath != null) {
+            val file = File(filePath)
             val target = File(file.parentFile, sanitized)
             if (file.exists() && file.renameTo(target)) {
                 renamedOnDevice = true

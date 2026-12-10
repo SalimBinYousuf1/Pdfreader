@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.example.domain.error.AppError
 import com.example.util.AppLogger
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import kotlinx.coroutines.CancellationException
@@ -108,7 +109,7 @@ class PdfRenderEngine(
         return try {
             PdfBoxInitializer.ensureInitialized(context)
             val loaded = context.contentResolver.openInputStream(uri)?.use { stream ->
-                PDDocument.load(stream, password)
+                PDDocument.load(stream, password, MemoryUsageSetting.setupTempFileOnly())
             } ?: return PdfOpenResult.Failed(AppError.NotFound)
 
             loaded.use { doc ->
@@ -144,7 +145,7 @@ class PdfRenderEngine(
         return try {
             PdfBoxInitializer.ensureInitialized(context)
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                PDDocument.load(stream).use { false }
+                PDDocument.load(stream, MemoryUsageSetting.setupTempFileOnly()).use { false }
             } ?: false
         } catch (_: InvalidPasswordException) {
             true
@@ -202,13 +203,20 @@ class PdfRenderEngine(
 
     private fun renderInternal(renderer: PdfRenderer, pageIndex: Int, targetWidthPx: Int): Bitmap {
         return renderer.openPage(pageIndex).use { page ->
-            val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-            val maxDim = 14400
+            val aspect = (page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()).coerceIn(0.1f, 10f)
+            val maxDim = 2560
             var width = targetWidthPx.coerceIn(120, maxDim)
             var height = (width * aspect).toInt().coerceAtLeast(1)
             if (height > maxDim) {
                 height = maxDim
                 width = (height / aspect).toInt().coerceAtLeast(1)
+            }
+            val maxPixels = 4_500_000L
+            val pixels = width.toLong() * height.toLong()
+            if (pixels > maxPixels) {
+                val factor = kotlin.math.sqrt(maxPixels.toDouble() / pixels.toDouble())
+                width = (width * factor).toInt().coerceAtLeast(120)
+                height = (height * factor).toInt().coerceAtLeast(120)
             }
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             Canvas(bitmap).drawColor(Color.WHITE)

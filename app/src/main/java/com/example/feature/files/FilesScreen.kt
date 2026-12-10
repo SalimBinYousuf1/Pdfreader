@@ -1,7 +1,9 @@
 package com.example.feature.files
 
+import android.Manifest
 import android.app.Activity
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreVert
@@ -55,6 +58,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import com.example.ui.components.SaWLimSnackbarHost
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,8 +78,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
@@ -108,8 +115,8 @@ import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
 import com.example.ui.theme.tactileRaised
+import com.example.util.DeviceStoragePermissionHelper
 import com.example.util.Formatters
-import com.example.util.SafInitialUriHelper
 import com.example.util.safeLaunch
 import com.example.util.safeStartActivity
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -148,24 +155,27 @@ class FilesViewModel(
     private val rawQuery = MutableStateFlow("")
     private val debouncedQuery = rawQuery.debounce(200L)
     private val selectedFilter = MutableStateFlow(FilesFilter.ALL)
+    private val permissionTick = MutableStateFlow(0)
 
     val uiState: StateFlow<FilesUiState> = combine(
-        fileRepository.observeAll(),
-        rawQuery,
-        debouncedQuery,
-        selectedFilter,
+        combine(
+            fileRepository.observeAll(),
+            rawQuery,
+            debouncedQuery,
+            selectedFilter
+        ) { allFiles, query, debounced, filter ->
+            arrayOf(allFiles, query, debounced, filter)
+        },
         preferences.gridMode,
         preferences.defaultSort,
-        preferences.browseRootUri
-    ) { values ->
+        preferences.browseRootUri,
+        permissionTick
+    ) { base, grid, sort, browseRoot, _ ->
         @Suppress("UNCHECKED_CAST")
-        val allFiles = values[0] as List<FileItem>
-        val query = values[1] as String
-        val debounced = values[2] as String
-        val filter = values[3] as FilesFilter
-        val grid = values[4] as Boolean
-        val sort = values[5] as SortOrder
-        val browseRoot = values[6] as String?
+        val allFiles = base[0] as List<FileItem>
+        val query = base[1] as String
+        val debounced = base[2] as String
+        val filter = base[3] as FilesFilter
 
         val now = System.currentTimeMillis()
         val sevenDaysAgo = now - 7L * 24L * 60L * 60L * 1000L
@@ -190,10 +200,13 @@ class FilesViewModel(
             SortOrder.SIZE -> filteredByQuery.sortedByDescending { it.sizeBytes }
         }
 
+        val hasAccess = uriResolver.hasAllFilesAccess() ||
+            fileRepository.getConnectedFolders(browseRoot).any { it.canRead }
+
         FilesUiState(
             files = sorted,
             hasAnyFiles = allFiles.isNotEmpty(),
-            hasConnectedFolder = !browseRoot.isNullOrBlank(),
+            hasConnectedFolder = hasAccess,
             searchQuery = query,
             debouncedQuery = debounced,
             selectedFilter = filter,
@@ -204,6 +217,16 @@ class FilesViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = FilesUiState()
     )
+
+    fun refreshPermissionsAndSync() {
+        permissionTick.value += 1
+        if (uriResolver.hasAllFilesAccess()) {
+            viewModelScope.launch {
+                preferences.setPermissionPromptDismissed(true)
+                fileRepository.syncAllAccessibleDocuments(null)
+            }
+        }
+    }
 
     fun onSearchQueryChange(query: String) {
         rawQuery.value = query
@@ -251,15 +274,6 @@ class FilesViewModel(
         }
     }
 
-    fun connectAndScanFolder(treeUri: Uri, onComplete: (Int) -> Unit) {
-        viewModelScope.launch {
-            uriResolver.takePersistableTreePermission(treeUri)
-            preferences.setBrowseRootUri(treeUri.toString())
-            val count = fileRepository.syncBrowseFolder(treeUri)
-            onComplete(count)
-        }
-    }
-
     fun importImagesAsPdf(
         imageUris: List<Uri>,
         onCreated: (FileItem) -> Unit,
@@ -292,12 +306,8 @@ class FilesViewModel(
     fun scanConnectedFolder(onComplete: (Int) -> Unit) {
         viewModelScope.launch {
             val root = preferences.browseRootUri.firstOrNull()
-            if (root.isNullOrBlank()) {
-                onComplete(0)
-            } else {
-                val count = fileRepository.syncBrowseFolder(Uri.parse(root))
-                onComplete(count)
-            }
+            val count = fileRepository.syncAllAccessibleDocuments(root)
+            onComplete(count)
         }
     }
 
@@ -330,10 +340,21 @@ fun FilesRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddSheet by remember { mutableStateOf(false) }
     var pendingCameraPhotoUri by remember { mutableStateOf<Uri?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissionsAndSync()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val openDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -345,11 +366,11 @@ fun FilesRoute(
         }
     }
 
-    val connectFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            viewModel.connectAndScanFolder(treeUri) { count ->
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.scanConnectedFolder { count ->
                 scope.launch {
                     snackbarHostState.showSnackbar(context.getString(R.string.folder_scan_complete, count))
                 }
@@ -403,10 +424,18 @@ fun FilesRoute(
     }
 
     fun launchConnectFolder() {
-        val initialUri = SafInitialUriHelper.defaultDocumentsInitialUri()
-        val ok = if (initialUri != null) connectFolderLauncher.safeLaunch(initialUri) else false
-        if (!ok) {
-            connectFolderLauncher.safeLaunch(null) {
+        if (DeviceStoragePermissionHelper.hasAllFilesAccess(context)) {
+            viewModel.scanConnectedFolder { count ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.folder_scan_complete, count))
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!DeviceStoragePermissionHelper.openAllFilesAccessSettings(context)) {
+                scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
+            }
+        } else {
+            legacyStoragePermissionLauncher.safeLaunch(Manifest.permission.READ_EXTERNAL_STORAGE) {
                 scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_no_file_picker)) }
             }
         }
@@ -499,17 +528,19 @@ fun FilesRoute(
                         launchDocumentPicker()
                     }
                 )
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.action_connect_folder), style = SaWLimTextStyles.CardTitle) },
-                    leadingContent = {
-                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = SaWLimColors.ProtectOrange)
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable {
-                        showAddSheet = false
-                        launchConnectFolder()
-                    }
-                )
+                if (!state.hasConnectedFolder) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.permissions_allow_downloads), style = SaWLimTextStyles.CardTitle) },
+                        leadingContent = {
+                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = SaWLimColors.ProtectOrange)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable {
+                            showAddSheet = false
+                            launchConnectFolder()
+                        }
+                    )
+                }
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.fab_scan_document), style = SaWLimTextStyles.CardTitle) },
                     leadingContent = {
@@ -750,9 +781,17 @@ fun FilesScreen(
                             !state.hasAnyFiles -> EmptyState(
                                 illustration = { EmptyFilesIllustration() },
                                 title = stringResource(R.string.empty_files_title),
-                                body = stringResource(R.string.empty_files_body),
-                                actionLabel = stringResource(R.string.action_open_file),
-                                onAction = onQuickImport
+                                body = if (!state.hasConnectedFolder) {
+                                    stringResource(R.string.home_auto_read_banner_body)
+                                } else {
+                                    stringResource(R.string.empty_files_body)
+                                },
+                                actionLabel = if (!state.hasConnectedFolder) {
+                                    stringResource(R.string.action_grant_access)
+                                } else {
+                                    stringResource(R.string.action_open_file)
+                                },
+                                onAction = if (!state.hasConnectedFolder) onConnectFolder else onQuickImport
                             )
                             state.debouncedQuery.isNotBlank() -> EmptyState(
                                 illustration = { EmptySearchIllustration() },

@@ -1,5 +1,6 @@
 package com.example.domain.model
 
+import androidx.annotation.Keep
 import kotlinx.serialization.Serializable
 
 enum class DocType(val extension: String, val mimeType: String) {
@@ -67,6 +68,7 @@ enum class FilesFilter {
     LARGE_FILES
 }
 
+@Keep
 @Serializable
 enum class ToolType {
     MERGE,

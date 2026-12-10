@@ -13,6 +13,9 @@ interface DocumentDao {
     @Query("SELECT * FROM documents ORDER BY COALESCE(lastOpened, addedAt) DESC")
     fun observeAll(): Flow<List<DocumentEntity>>
 
+    @Query("SELECT * FROM documents")
+    suspend fun getAllOnce(): List<DocumentEntity>
+
     @Query("SELECT * FROM documents WHERE lastOpened IS NOT NULL ORDER BY lastOpened DESC")
     fun observeRecent(): Flow<List<DocumentEntity>>
 

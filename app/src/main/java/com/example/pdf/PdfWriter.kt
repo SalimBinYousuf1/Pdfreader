@@ -1,5 +1,6 @@
 package com.example.pdf
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
@@ -30,6 +31,7 @@ import com.example.util.Formatters
 import com.example.util.MarkdownBlock
 import com.example.util.MarkdownEngine
 import com.example.util.MarkdownRun
+import com.example.util.PdfNotificationHelper
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
@@ -92,7 +94,8 @@ class PdfWriter(
         val stream = context.contentResolver.openInputStream(uri)
             ?: throw IOException("Unable to open stream")
         return stream.use {
-            if (pass != null) PDDocument.load(it, pass) else PDDocument.load(it)
+            val mem = MemoryUsageSetting.setupTempFileOnly()
+            if (pass != null) PDDocument.load(it, pass, mem) else PDDocument.load(it, mem)
         }
     }
 
@@ -101,12 +104,13 @@ class PdfWriter(
         try {
             doc.save(tempFile)
             // Validate by re-opening with PDFBox
-            PDDocument.load(tempFile).use { verified ->
+            PDDocument.load(tempFile, MemoryUsageSetting.setupTempFileOnly()).use { verified ->
                 if (verified.numberOfPages <= 0) {
                     throw IOException("Validated PDF has zero pages")
                 }
             }
             tempFile.copyTo(targetFile, overwrite = true)
+            PdfNotificationHelper.notifyPdfReady(context, targetFile.name, Uri.fromFile(targetFile))
         } finally {
             tempFile.delete()
         }
@@ -116,7 +120,13 @@ class PdfWriter(
         val tempFile = File.createTempFile("sawlim_out_", ".pdf", context.cacheDir)
         try {
             doc.save(tempFile)
-            PDDocument.load(tempFile, password.orEmpty()).use { verified ->
+            val mem = MemoryUsageSetting.setupTempFileOnly()
+            val verifiedDoc = if (!password.isNullOrEmpty()) {
+                PDDocument.load(tempFile, password, mem)
+            } else {
+                PDDocument.load(tempFile, mem)
+            }
+            verifiedDoc.use { verified ->
                 if (verified.numberOfPages <= 0) {
                     throw IOException("Validated PDF has zero pages")
                 }
@@ -165,6 +175,7 @@ class PdfWriter(
         }
     }
 
+    @SuppressLint("ResourceType")
     suspend fun createFormattedPdf(config: PdfMakerConfig): Result<Uri> = withContext(Dispatchers.IO) {
         try {
             PdfBoxInitializer.ensureInitialized(context)
@@ -543,6 +554,7 @@ class PdfWriter(
             }
         }
 
+    @SuppressLint("ResourceType")
     suspend fun saveAnnotationsToPdf(
         sourceUriString: String,
         destinationUri: Uri?,
@@ -570,6 +582,7 @@ class PdfWriter(
         }
     }
 
+    @SuppressLint("ResourceType")
     suspend fun saveEditorDocument(
         sourceUriString: String,
         pages: List<EditorPageSlot>,
@@ -811,8 +824,9 @@ class PdfWriter(
             }
             overwriteOriginal -> {
                 val origUri = Uri.parse(sourceUriString)
-                if (origUri.scheme == "file" && origUri.path != null) {
-                    val file = File(origUri.path!!)
+                val origPath = origUri.path
+                if (origUri.scheme == "file" && origPath != null) {
+                    val file = File(origPath)
                     validateAndSaveToFile(doc, file)
                 } else {
                     validateAndCopyToUri(doc, origUri)
@@ -1709,8 +1723,8 @@ class PdfWriter(
                 val mergedTemp = File.createTempFile("merged_", ".pdf", context.cacheDir)
                 try {
                     merger.destinationFileName = mergedTemp.absolutePath
-                    merger.mergeDocuments(MemoryUsageSetting.setupMixed(32L * 1024L * 1024L))
-                    PDDocument.load(mergedTemp).use { verified ->
+                    merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
+                    PDDocument.load(mergedTemp, MemoryUsageSetting.setupTempFileOnly()).use { verified ->
                         if (verified.numberOfPages <= 0) throw IOException("Empty merge")
                     }
                     mergedTemp.copyTo(outFile, overwrite = true)
@@ -1875,7 +1889,7 @@ class PdfWriter(
                 val temp = File.createTempFile("prot_", ".pdf", context.cacheDir)
                 try {
                     doc.save(temp)
-                    PDDocument.load(temp, password).use { verified ->
+                    PDDocument.load(temp, password, MemoryUsageSetting.setupTempFileOnly()).use { verified ->
                         if (verified.numberOfPages <= 0) throw IOException("Empty protected PDF")
                     }
                     temp.copyTo(outFile, overwrite = true)
@@ -1990,9 +2004,19 @@ class PdfWriter(
                     for (i in 0 until count) {
                         coroutineContext.ensureActive()
                         renderer.openPage(i).use { page ->
-                            val w = (page.width * scale).toInt().coerceIn(100, 7200)
-                            val h = (page.height * scale).toInt().coerceIn(100, 7200)
-                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            val aspect = (page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()).coerceIn(0.1f, 10f)
+                            val maxDim = 3200
+                            var w = (page.width * scale).toInt().coerceIn(100, maxDim)
+                            var h = (w * aspect).toInt().coerceIn(100, maxDim)
+                            if (h > maxDim) {
+                                h = maxDim
+                                w = (h / aspect).toInt().coerceAtLeast(100)
+                            }
+                            val bmp = try {
+                                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            } catch (_: OutOfMemoryError) {
+                                Bitmap.createBitmap((w / 2).coerceAtLeast(100), (h / 2).coerceAtLeast(100), Bitmap.Config.ARGB_8888)
+                            }
                             try {
                                 android.graphics.Canvas(bmp).drawColor(android.graphics.Color.WHITE)
                                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

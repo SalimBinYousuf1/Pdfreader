@@ -133,7 +133,9 @@ import com.example.ui.theme.SaWLimColors
 import com.example.ui.theme.SaWLimDimens
 import com.example.ui.theme.SaWLimTextStyles
 import com.example.util.Formatters
+import com.example.util.safeDecodeUri
 import com.example.util.safeStartActivity
+import kotlin.math.abs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -174,7 +176,7 @@ class ViewerViewModel(
     private val shareHelper: ShareHelper
 ) : ViewModel() {
 
-    private val _uriString = MutableStateFlow(Uri.decode(encodedUri))
+    private val _uriString = MutableStateFlow(safeDecodeUri(encodedUri))
     val uriString: String get() = _uriString.value
 
     private val _uiState = MutableStateFlow(
@@ -295,6 +297,12 @@ class ViewerViewModel(
                     if (uri == uriString && widthPx >= (renderedWidths[pageIndex] ?: 0)) {
                         renderedWidths[pageIndex] = widthPx
                         renderedPages[pageIndex] = bmp
+                        val centerPage = _uiState.value.currentPage
+                        val staleKeys = renderedPages.keys.filter { abs(it - centerPage) > 6 && abs(it - pageIndex) > 6 }
+                        staleKeys.forEach { key ->
+                            renderedPages.remove(key)
+                            renderedWidths.remove(key)
+                        }
                     }
                 }
             } finally {
@@ -579,25 +587,29 @@ fun ViewerRoute(
         }
     }
 
-    if (showRenameDialog && state.file != null) {
-        RenameFileDialog(
-            initialName = state.file!!.name,
-            onConfirm = { newName ->
-                showRenameDialog = false
-                viewModel.renameFile(newName) { renamedOnDevice ->
-                    if (!renamedOnDevice) {
-                        scope.launch {
-                            snackbarHostState.showSnackbar(context.getString(R.string.rename_not_supported))
+    if (showRenameDialog) {
+        state.file?.let { file ->
+            RenameFileDialog(
+                initialName = file.name,
+                onConfirm = { newName ->
+                    showRenameDialog = false
+                    viewModel.renameFile(newName) { renamedOnDevice ->
+                        if (!renamedOnDevice) {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(context.getString(R.string.rename_not_supported))
+                            }
                         }
                     }
-                }
-            },
-            onDismiss = { showRenameDialog = false }
-        )
+                },
+                onDismiss = { showRenameDialog = false }
+            )
+        }
     }
 
-    if (showInfoDialog && state.file != null) {
-        FileInfoDialog(file = state.file!!, onDismiss = { showInfoDialog = false })
+    if (showInfoDialog) {
+        state.file?.let { file ->
+            FileInfoDialog(file = file, onDismiss = { showInfoDialog = false })
+        }
     }
 }
 

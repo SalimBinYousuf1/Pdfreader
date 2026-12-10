@@ -33,5 +33,17 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Parcelable / Navigation Routes
+# Parcelable / Navigation Routes & Domain Models
 -keepnames class com.example.navigation.** { *; }
+-keep class com.example.navigation.AppRoute** { *; }
+-keep class com.example.domain.model.** { *; }
+-keepclassmembers class * implements java.io.Serializable {
+    static final long serialVersionUID;
+    private static final java.io.ObjectStreamField[] serialPersistentFields;
+    private void writeObject(java.io.ObjectOutputStream);
+    private void readObject(java.io.ObjectInputStream);
+    java.lang.Object writeReplace();
+    java.lang.Object readResolve();
+}
+-keep class androidx.core.content.FileProvider { *; }
+-dontwarn androidx.datastore.**

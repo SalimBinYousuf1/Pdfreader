@@ -1,5 +1,6 @@
 package com.example.pdf
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.util.Xml
@@ -177,6 +178,7 @@ class OfficeAndTextProcessor(private val context: Context) {
         }
     }
 
+    @SuppressLint("ResourceType")
     private fun renderParagraphsToPdf(paragraphs: List<String>, outFile: File) {
         PdfBoxInitializer.ensureInitialized(context)
         PDDocument().use { doc ->
@@ -227,6 +229,7 @@ class OfficeAndTextProcessor(private val context: Context) {
         }
     }
 
+    @SuppressLint("ResourceType")
     private fun renderTableToPdf(rows: List<List<String>>, outFile: File) {
         PdfBoxInitializer.ensureInitialized(context)
         PDDocument().use { doc ->

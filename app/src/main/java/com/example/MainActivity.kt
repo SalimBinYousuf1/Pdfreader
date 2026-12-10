@@ -46,8 +46,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW) {
-            intent.data?.let { uri ->
+        if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            val uri = runCatching {
+                intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }.getOrNull()
+            if (uri != null) {
                 externalOpenUri = uri
             }
         }
